@@ -1639,8 +1639,14 @@ const toggleEnabled = async () => {
     return
   }
   try {
-    await setEnabled(selected.value.id, !selected.value.enabled)
-    toast.success(selected.value.enabled ? "Pipeline disabled." : "Pipeline enabled and reconciled.")
+    const wasEnabled = selected.value.enabled
+    const { profile } = await setEnabled(selected.value.id, !wasEnabled)
+    // Enable only lifts the block; it resumes a pipeline only when Disable paused it (B-04).
+    toast.success(
+      wasEnabled
+        ? profile.status === "paused" ? "Pipeline disabled and paused." : "Pipeline disabled."
+        : profile.status === "running" ? "Pipeline enabled and resumed." : "Pipeline enabled. Use Start to run it.",
+    )
     await load()
   } catch (e: any) {
     error.value = formatApiError(e, "Failed to change pipeline state")

@@ -2309,6 +2309,7 @@ mod tests {
     fn profile_with_mapping(mapping: TableMapping) -> CdcProfile {
         CdcProfile {
             autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Orders CDC".into(),
             description: "demo".into(),
@@ -2640,6 +2641,88 @@ mod tests {
         });
         let cfg = build_jdbc_sink_config(&profile, "http://cdc-message:8081").unwrap();
         assert_eq!(cfg.get("table.name.format").unwrap(), "pw_b01.${topic}");
+    }
+
+    /// B-04: Enable is permission to run, not a Start.
+    #[test]
+    fn enable_only_resumes_what_disable_paused() {
+        use crate::handlers::{enable_effect, EnableEffect};
+        let mut p = profile_with_mapping(TableMapping {
+            source_schema: "bookings".into(),
+            source_table: "a".into(),
+            target_schema: "bookings".into(),
+            target_table: "a".into(),
+            identical: true,
+            columns: vec![],
+            pk_columns: vec![],
+        });
+
+        // Enable never starts a pipeline that is not running, autostart or not.
+        for status in [
+            ProfileStatus::Draft,
+            ProfileStatus::Validated,
+            ProfileStatus::Stopped,
+            ProfileStatus::Failed,
+            ProfileStatus::Paused,
+            ProfileStatus::Running,
+        ] {
+            for autostart in [true, false] {
+                p.status = status.clone();
+                p.autostart = autostart;
+                p.resume_on_enable = false;
+                assert_eq!(enable_effect(&p, true), EnableEffect::None, "{status:?}");
+            }
+        }
+
+        // Disable pauses only a running pipeline.
+        p.status = ProfileStatus::Running;
+        assert_eq!(enable_effect(&p, false), EnableEffect::Pause);
+        for status in [
+            ProfileStatus::Draft,
+            ProfileStatus::Paused,
+            ProfileStatus::Stopped,
+        ] {
+            p.status = status.clone();
+            assert_eq!(enable_effect(&p, false), EnableEffect::None, "{status:?}");
+        }
+
+        // Paused by Disable → Enable resumes it.
+        p.status = ProfileStatus::Paused;
+        p.resume_on_enable = true;
+        assert_eq!(enable_effect(&p, true), EnableEffect::Resume);
+        // Marker left over on a pipeline that is no longer paused (stopped, failed, …) → nothing.
+        for status in [
+            ProfileStatus::Stopped,
+            ProfileStatus::Failed,
+            ProfileStatus::Draft,
+        ] {
+            p.status = status.clone();
+            assert_eq!(enable_effect(&p, true), EnableEffect::None, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn resume_on_enable_is_optional_in_stored_json() {
+        let p = profile_with_mapping(TableMapping {
+            source_schema: "bookings".into(),
+            source_table: "a".into(),
+            target_schema: "bookings".into(),
+            target_table: "a".into(),
+            identical: true,
+            columns: vec![],
+            pk_columns: vec![],
+        });
+        let mut v = serde_json::to_value(&p).unwrap();
+        // Not written while false, so existing rqlite rows and API clients see no change.
+        assert!(v.get("resume_on_enable").is_none());
+        // Rows written before the field existed still load.
+        v.as_object_mut().unwrap().remove("resume_on_enable");
+        let back: CdcProfile = serde_json::from_value(v.clone()).unwrap();
+        assert!(!back.resume_on_enable);
+        // And true round-trips.
+        v["resume_on_enable"] = json!(true);
+        let back: CdcProfile = serde_json::from_value(v).unwrap();
+        assert!(back.resume_on_enable);
     }
 
     #[test]

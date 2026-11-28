@@ -1242,6 +1242,11 @@ pub struct CdcProfile {
     /// running (and still enabled). When false, use Start manually after a restart.
     #[serde(default = "default_profile_autostart")]
     pub autostart: bool,
+    /// Set when Disable paused this running pipeline; Enable then resumes it (B-04). Enable
+    /// never starts or resumes anything else: Draft, Validated, Stopped, Failed and
+    /// user-paused pipelines keep their state. Not serialized while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub resume_on_enable: bool,
     pub last_error: Option<String>,
     pub history: Vec<HistoryItem>,
     pub created_at: DateTime<Utc>,

@@ -443,6 +443,7 @@ mod tests {
         ]);
         CdcProfile {
             autostart: false,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Oracle replica".into(),
             description: String::new(),

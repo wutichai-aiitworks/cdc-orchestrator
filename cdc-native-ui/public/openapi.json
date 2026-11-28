@@ -2659,7 +2659,8 @@
     },
     "/cdc/profiles/{id}/enable": {
       "post": {
-        "summary": "Enable/disable profile (enable reconciles Connect)",
+        "summary": "Enable/disable a profile (permission to run, not a Start)",
+        "description": "Disabled profiles refuse every lifecycle action. Disable on a running pipeline pauses it\nand remembers that it did. Enable lifts the block and resumes only a pipeline that Disable\npaused; it never starts a draft, validated, stopped or failed pipeline, and never resumes\none the user paused (B-04). Use `POST /profiles/{id}/actions/start` to run it.\n`autostart` is unrelated: it only restarts running pipelines after an orchestrator boot.\nEnabling validates the profile first (400 when incomplete).\nIf pausing fails on Disable, the profile stays enabled (it is still running) and the\nerror is returned and recorded in `last_error`.\n",
         "operationId": "setProfileEnabled",
         "tags": [
           "Profiles"

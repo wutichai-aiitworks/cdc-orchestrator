@@ -741,6 +741,7 @@ mod tests {
     fn profile() -> CdcProfile {
         CdcProfile {
             autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Large Tables".into(),
             description: String::new(),

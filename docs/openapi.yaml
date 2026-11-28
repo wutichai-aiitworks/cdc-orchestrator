@@ -1497,7 +1497,16 @@ paths:
           description: Profile not found
   /cdc/profiles/{id}/enable:
     post:
-      summary: Enable/disable profile (enable reconciles Connect)
+      summary: Enable/disable a profile (permission to run, not a Start)
+      description: |
+        Disabled profiles refuse every lifecycle action. Disable on a running pipeline pauses it
+        and remembers that it did. Enable lifts the block and resumes only a pipeline that Disable
+        paused; it never starts a draft, validated, stopped or failed pipeline, and never resumes
+        one the user paused (B-04). Use `POST /profiles/{id}/actions/start` to run it.
+        `autostart` is unrelated: it only restarts running pipelines after an orchestrator boot.
+        Enabling validates the profile first (400 when incomplete).
+        If pausing fails on Disable, the profile stays enabled (it is still running) and the
+        error is returned and recorded in `last_error`.
       operationId: setProfileEnabled
       tags: [Profiles]
       parameters:

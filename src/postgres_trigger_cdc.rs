@@ -844,6 +844,7 @@ pub(crate) mod tests {
     pub(crate) fn profile() -> CdcProfile {
         CdcProfile {
             autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Pg Replica".into(),
             description: String::new(),

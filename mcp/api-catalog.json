@@ -985,7 +985,7 @@
  {
   "method": "POST",
   "path": "/cdc/profiles/{id}/enable",
-  "summary": "Enable/disable profile (enable reconciles Connect)",
+  "summary": "Enable/disable a profile (permission to run, not a Start)",
   "tag": "Profiles",
   "query": [],
   "write": true

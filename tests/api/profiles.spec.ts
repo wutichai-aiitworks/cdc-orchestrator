@@ -170,13 +170,18 @@ test.describe("profiles — CRUD & lifecycle", () => {
 
     const blocked = await request.post(`${API}/profiles/${profile.id}/actions/start`);
     await expectError(blocked, 400, /disabled/);
-    // Not re-enabled here: enable=true currently starts the pipeline (known bug below),
-    // which would leave connectors + a replication slot behind on the demo source.
+
+    // Re-enabling a reachable draft lifts the block without starting it (B-04).
+    const on = await request.post(`${API}/profiles/${profile.id}/enable`, { data: { enabled: true } });
+    await expectStatus(on, 200);
+    const after = (await json(on)).profile;
+    expect(after.enabled).toBe(true);
+    expect(after.status).toBe("draft");
+    expect(after.connector_name ?? null).toBeNull();
   });
 
-  test("KNOWN BUG: enabling a draft (autostart=false) profile does not start it", async ({ request }) => {
-    test.fail(true, "set_profile_enabled(true) always calls start, ignoring autostart and Draft — see docs/testing/api-test-plan.md");
-    // Unreachable source port: if the bug fires, start fails harmlessly instead of creating connectors.
+  test("enabling a draft profile does not start it (B-04)", async ({ request }) => {
+    // Unreachable source port: if the bug ever returns, start fails harmlessly instead of creating connectors.
     const draft = await createProfile(request, `${RUN_PREFIX}-enable-draft`, {
       source: sourceConfig({ connection: { ...profileConnection(db.sourcePort), port: "1" } }),
     });
@@ -379,6 +384,40 @@ test.describe("profiles — end-to-end replication (ORCH_TEST_E2E=true)", () => 
       `${targetSchema}.${db.smallTable} to hold ${sourceCount} rows`
     );
     expect(count).toBe(sourceCount);
+  });
+
+  const connectorStates = async (request: any) => {
+    const inv = await json(await request.get(`${API}/profiles/${profile.id}/investigate`));
+    return ["source", "sink"].map((k) => inv.connectors?.[k]?.status?.connector?.state);
+  };
+  const setEnabled = async (request: any, enabled: boolean) => {
+    const res = await request.post(`${API}/profiles/${profile.id}/enable`, { data: { enabled } });
+    await expectStatus(res, 200);
+    return (await json(res)).profile;
+  };
+
+  test("disable pauses a running pipeline and enable resumes it (B-04)", async ({ request }) => {
+    test.skip(!profile, "previous step did not start the pipeline");
+    const off = await setEnabled(request, false);
+    expect(off.enabled).toBe(false);
+    expect(off.status).toBe("paused");
+    await waitFor(async () => ((await connectorStates(request)).every((s) => s === "PAUSED") ? true : undefined), 60_000, "connectors PAUSED");
+
+    const on = await setEnabled(request, true);
+    expect(on.status).toBe("running");
+    await waitFor(async () => ((await connectorStates(request)).every((s) => s === "RUNNING") ? true : undefined), 60_000, "connectors RUNNING");
+  });
+
+  test("enable does not resume a pipeline the user paused (B-04)", async ({ request }) => {
+    test.skip(!profile, "previous step did not start the pipeline");
+    await expectStatus(await request.post(`${API}/profiles/${profile.id}/actions/pause`), 200);
+    expect((await setEnabled(request, false)).status).toBe("paused");
+    const on = await setEnabled(request, true);
+    expect(on.enabled).toBe(true);
+    expect(on.status).toBe("paused");
+    // Still paused a moment later: nothing resumes it behind the caller's back.
+    await new Promise((r) => setTimeout(r, 3000));
+    expect((await connectorStates(request)).every((s) => s === "PAUSED")).toBe(true);
   });
 
   test("deleting the profile removes its connectors and drops its replication slot (B-02)", async ({ request }) => {

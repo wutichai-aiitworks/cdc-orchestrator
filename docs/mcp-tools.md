@@ -98,7 +98,7 @@ Answers "is everything OK?" during and after a customer rollout. See production-
 | `cdc_target_validate` | R | Probe a target database connection. |
 | `cdc_pipeline_create` | **W** | Create a CDC pipeline from prompt-friendly fields (no web UI). |
 | `cdc_profile_upsert` | **W** | Create a profile with a raw orchestrator body (write). |
-| `cdc_profile_enable` | **W** | Enable or disable a profile (write). |
+| `cdc_profile_enable` | **W** | Enable or disable a profile (write). Enable does not start it: it only resumes a pipeline that Disable paused; use cdc_profile_action start to run a draft. |
 | `cdc_profile_action` | **W** | start/pause/resume/restart/stop a profile (write). |
 | `cdc_pipeline_position` | R | Configured start position and the source log position (LSN / binlog / SCN) a pipeline last committed. |
 | `cdc_pipeline_reposition` | **W** | Move a running log-based pipeline to another source position (write). |

@@ -269,7 +269,7 @@ fn base_definitions() -> Vec<ToolDef> {
         ),
         td(
             "cdc_profile_enable",
-            "Enable or disable a profile (write).",
+            "Enable or disable a profile (write). Enable does not start it: it only resumes a pipeline that Disable paused; use cdc_profile_action start to run a draft.",
             json!({"type":"object","required":["id","enabled"],"properties":{"id":{"type":"string"},"enabled":{"type":"boolean"}}}),
             false,
         ),

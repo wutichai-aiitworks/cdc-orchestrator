@@ -1633,21 +1633,37 @@ pub async fn set_profile_enabled(
         validate_profile_payload(&upsert_from_profile(&profile), true)?;
     }
 
-    profile.enabled = payload.enabled;
+    let effect = enable_effect(&profile, payload.enabled);
+    // Lifecycle actions refuse a disabled profile, so Enable flips the flag before Resume and
+    // Disable flips it only after Pause succeeded. (Disable used to flip it first, so pausing a
+    // running pipeline always failed with "profile is disabled".)
+    if payload.enabled {
+        profile.enabled = true;
+    }
     profile.updated_at = Utc::now();
     profile.push_history(HistoryItem {
         timestamp: Utc::now(),
         level: "info".to_string(),
         event: "profile_enable_changed".to_string(),
-        detail: format!("Profile enabled set to {}", payload.enabled),
+        detail: format!(
+            "Profile enabled set to {}{}",
+            payload.enabled,
+            match effect {
+                EnableEffect::Resume => "; resuming the pipeline Disable paused",
+                EnableEffect::Pause => "; pausing the running pipeline",
+                EnableEffect::None => "",
+            }
+        ),
     });
+    if payload.enabled {
+        // One-shot: whatever happens below, a later Enable must not resume again.
+        profile.resume_on_enable = false;
+    }
 
     let actor = actor_from_headers(&headers);
-    if payload.enabled {
-        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "start").await {
-            if profile.status != ProfileStatus::Draft {
-                profile.status = ProfileStatus::Failed;
-            }
+    if effect == EnableEffect::Resume {
+        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "resume").await {
+            profile.status = ProfileStatus::Failed;
             profile.last_error = Some(e.to_string_message());
             state.profiles.upsert(&profile).await?;
             emit(
@@ -1668,8 +1684,9 @@ pub async fn set_profile_enabled(
             .await;
             return Err(e);
         }
-    } else if profile.status == ProfileStatus::Running {
+    } else if effect == EnableEffect::Pause {
         if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "pause").await {
+            // Still running, so it stays enabled; only the error is recorded.
             profile.last_error = Some(e.to_string_message());
             state.profiles.upsert(&profile).await?;
             emit(
@@ -1690,7 +1707,10 @@ pub async fn set_profile_enabled(
             .await;
             return Err(e);
         }
+        // Disable paused it, so Enable may bring it back; a user Pause never sets this.
+        profile.resume_on_enable = true;
     }
+    profile.enabled = payload.enabled;
 
     state.profiles.upsert(&profile).await?;
     let event = new_event(
@@ -1699,6 +1719,7 @@ pub async fn set_profile_enabled(
         "success",
         &detail_json(json!({
             "enabled": payload.enabled,
+            "effect": effect.as_str(),
             "profile": profile_snapshot(&profile),
         })),
         Some(profile.id),
@@ -1711,6 +1732,44 @@ pub async fn set_profile_enabled(
         profile,
         timestamp: Utc::now(),
     }))
+}
+
+/// What `POST /profiles/:id/enable` does to the pipeline itself (B-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnableEffect {
+    /// Only the flag changes.
+    None,
+    /// Disable on a running pipeline pauses it.
+    Pause,
+    /// Enable resumes a pipeline that Disable paused, and nothing else.
+    Resume,
+}
+
+impl EnableEffect {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pause => "paused",
+            Self::Resume => "resumed",
+        }
+    }
+}
+
+/// Enable is permission to run, not a Start: it never launches a Draft, Validated, Stopped
+/// or Failed pipeline, and never resumes one the user paused. It only undoes its own Disable.
+/// `autostart` is unrelated: it governs restarting after an orchestrator boot.
+pub(crate) fn enable_effect(profile: &crate::models::CdcProfile, enabled: bool) -> EnableEffect {
+    if enabled {
+        if profile.resume_on_enable && profile.status == ProfileStatus::Paused {
+            EnableEffect::Resume
+        } else {
+            EnableEffect::None
+        }
+    } else if profile.status == ProfileStatus::Running {
+        EnableEffect::Pause
+    } else {
+        EnableEffect::None
+    }
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -3819,6 +3878,7 @@ fn build_profile(
         status: ProfileStatus::Draft,
         enabled: true,
         autostart: payload.autostart.unwrap_or(true),
+        resume_on_enable: false,
         last_error: None,
         history: vec![HistoryItem {
             timestamp: now,

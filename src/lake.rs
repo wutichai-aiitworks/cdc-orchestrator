@@ -377,6 +377,7 @@ mod tests {
     fn lake_profile(zone: LakeZone, mode: ChangeMode, format: TableFormat) -> CdcProfile {
         CdcProfile {
             autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Commerce Orders".into(),
             description: "lake landing".into(),
