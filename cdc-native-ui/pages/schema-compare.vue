@@ -849,14 +849,15 @@ const ddlCopyRunning   = ref(false)
 const ddlCopyError     = ref("")
 const ddlCopyRows      = ref<number | null>(null)
 
-const execDdl = async (statement: string) => {
+// exec-ddl refuses DROP unless allow_drop is set; the DROP button sets it after the user confirms.
+const execDdl = async (statement: string, allowDrop = false) => {
   ddlRunning.value = true
   ddlError.value = ""
   ddlSuccess.value = ""
   try {
     await $fetch("/api/cdc/compare/target/exec-ddl", {
       method: "POST",
-      body: { target: buildTgtConn(), statement },
+      body: { target: buildTgtConn(), statement, allow_drop: allowDrop },
     })
     ddlSuccess.value = "Executed successfully."
     // Reload target catalog so new schema/table appears.
@@ -2558,7 +2559,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                 v-if="ddlDialogMode === 'drop'"
                 variant="destructive"
                 :disabled="ddlRunning"
-                @click="execDdl(buildDropTableDdl(ddlPendingTable!.schema, ddlPendingTable!.name))"
+                @click="execDdl(buildDropTableDdl(ddlPendingTable!.schema, ddlPendingTable!.name), true)"
               >
                 <Loader2 v-if="ddlRunning" class="h-4 w-4 animate-spin" :stroke-width="1.75" />
                 <Trash2 v-else class="h-4 w-4" :stroke-width="1.75" />

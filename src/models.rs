@@ -1917,8 +1917,11 @@ pub struct TargetDdlResponse {
 #[derive(Debug, Deserialize)]
 pub struct ExecDdlRequest {
     pub target: SchemaCompareConn,
-    /// Raw DDL statement (e.g. CREATE SCHEMA … or CREATE TABLE …).
+    /// One schema DDL statement: CREATE/ALTER/DROP of a schema, table or index (B-11).
     pub statement: String,
+    /// Must be true for DROP statements and ALTER TABLE … DROP.
+    #[serde(default)]
+    pub allow_drop: bool,
 }
 
 // ── Data Copy (Schema Compare) ────────────────────────────────────────────────

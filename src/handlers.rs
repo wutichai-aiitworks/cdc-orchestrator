@@ -4339,18 +4339,27 @@ pub async fn delete_compare_profile(
     Ok(Json(json!({ "status": true, "id": id })))
 }
 
-/// Execute a DDL statement (CREATE SCHEMA, CREATE TABLE, ALTER TABLE …)
-/// against the target database specified in the request body.
+/// Execute one schema DDL statement against the target in the request body.
+///
+/// Only CREATE/ALTER/DROP of a schema, table or index is accepted, one statement per
+/// call, and DROP needs `allow_drop: true` (B-11, see `ddl_guard`). Every call is audited.
 pub async fn exec_compare_ddl(
     State(state): State<AppState>,
     Json(mut req): Json<ExecDdlRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let saved = state.compare_profiles.list().await?;
-    crate::saved_secret::restore_from_saved("target", &mut req.target, &saved)?;
-    let stmt = req.statement.trim();
+    let stmt = req.statement.trim().to_string();
     if stmt.is_empty() {
         return Err(AppError::BadRequest("statement is required".into()));
     }
+    let check = crate::ddl_guard::check(&req.target.db_type, &stmt)
+        .map_err(|e| AppError::BadRequest(format!("statement rejected: {e}")))?;
+    if check.destructive && !req.allow_drop {
+        return Err(AppError::BadRequest(
+            "statement drops data; resend with allow_drop: true to confirm".into(),
+        ));
+    }
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("target", &mut req.target, &saved)?;
     let mut connection = std::collections::HashMap::new();
     connection.insert("host".to_string(), req.target.host.clone());
     connection.insert("port".to_string(), req.target.port.clone());
@@ -4358,8 +4367,29 @@ pub async fn exec_compare_ddl(
     connection.insert("username".to_string(), req.target.username.clone());
     connection.insert("password".to_string(), req.target.password.clone());
 
-    crate::connector_catalog::exec_ddl_on_connection(&req.target.db_type, &connection, stmt)
-        .await?;
+    let result =
+        crate::connector_catalog::exec_ddl_on_connection(&req.target.db_type, &connection, &stmt)
+            .await;
+    crate::audit::emit_system(
+        &state,
+        "compare.exec_ddl",
+        if result.is_ok() { "success" } else { "failure" },
+        json!({
+            "db_type": req.target.db_type,
+            "host": req.target.host,
+            "port": req.target.port,
+            "database": req.target.database,
+            "verb": check.verb,
+            "object": check.object,
+            "destructive": check.destructive,
+            "statement": stmt.chars().take(500).collect::<String>(),
+            "error": result.as_ref().err().map(|e| e.to_string()),
+        }),
+        None,
+        None,
+    )
+    .await;
+    result?;
     Ok(Json(json!({ "status": true, "statement": stmt })))
 }
 

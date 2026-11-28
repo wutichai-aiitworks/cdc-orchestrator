@@ -301,7 +301,7 @@
  {
   "method": "POST",
   "path": "/cdc/compare/target/exec-ddl",
-  "summary": "Execute one DDL statement on a connection (Schema Compare apply)",
+  "summary": "Execute one schema DDL statement on a connection (Schema Compare apply)",
   "tag": "Compare",
   "query": [],
   "write": true

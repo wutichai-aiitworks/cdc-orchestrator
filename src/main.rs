@@ -6,6 +6,7 @@ mod connector_catalog;
 mod connector_meta;
 mod connector_parse;
 mod db_versions;
+mod ddl_guard;
 mod diagnose;
 mod engine;
 mod error;

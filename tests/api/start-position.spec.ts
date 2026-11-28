@@ -3,9 +3,9 @@ import {
   API,
   DEMO_UNREACHABLE,
   RUN_PREFIX,
-  compareConnection,
   db,
   demoSourceReachable,
+  dropReplicationSlot,
   e2eEnabled,
   expectError,
   expectStatus,
@@ -118,12 +118,7 @@ test.describe("start position — live source (ORCH_TEST_E2E=true)", () => {
     for (const slot of slots) {
       for (let i = 0; i < 4; i++) {
         await new Promise((r) => setTimeout(r, 3000));
-        await request.post(`${API}/compare/target/exec-ddl`, {
-          data: {
-            target: compareConnection(db.sourcePort),
-            statement: `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${slot}' AND NOT active`,
-          },
-        });
+        if (dropReplicationSlot(db.sourcePort, slot)) break;
       }
     }
     for (const prefix of prefixes) {

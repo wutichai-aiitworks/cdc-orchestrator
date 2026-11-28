@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, type APIRequestContext, type APIResponse } from "@playwright/test";
 
 /**
@@ -18,6 +19,8 @@ import { expect, type APIRequestContext, type APIResponse } from "@playwright/te
  *   ORCH_TEST_DB_NAME / _USER / _PASSWORD   (default demo / demo / demo)
  *   ORCH_TEST_SCHEMA          demo schema (default bookings)
  *   ORCH_TEST_E2E=true        enable tests that start pipelines and write to the target
+ *   ORCH_TEST_PSQL            local psql binary for cleanup the API refuses (default psql)
+ *   ORCH_TEST_PSQL_HOST       host psql uses to reach the demo DBs (default 127.0.0.1)
  */
 
 export const API = "/cdc";
@@ -37,6 +40,45 @@ export const db = {
   /** Small table (10 rows in the demo dataset) used for previews and replication. */
   smallTable: env("ORCH_TEST_SMALL_TABLE", "airplanes_data"),
 };
+
+/**
+ * Run SQL on a demo DB with the local `psql` client. exec-ddl only accepts schema DDL
+ * (B-11), so cleanup such as dropping a replication slot goes through psql instead.
+ * Best effort: returns false when psql is missing or the SQL fails.
+ */
+export function psql(port: string, sql: string): boolean {
+  try {
+    execFileSync(
+      env("ORCH_TEST_PSQL", "psql"),
+      ["-h", env("ORCH_TEST_PSQL_HOST", "127.0.0.1"), "-p", port, "-U", db.username, "-d", db.database,
+        "-v", "ON_ERROR_STOP=1", "-qAtc", sql],
+      { env: { ...process.env, PGPASSWORD: db.password, PGCONNECT_TIMEOUT: "5" }, stdio: "pipe" }
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Drop an inactive logical replication slot left by a test pipeline (best effort). */
+export function dropReplicationSlot(port: string, slot: string): boolean {
+  if (!/^[a-z0-9_]+$/.test(slot)) throw new Error(`unexpected slot name ${slot}`);
+  return psql(
+    port,
+    `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${slot}' AND NOT active`
+  );
+}
+
+/** Drop a test schema through exec-ddl, which needs allow_drop for DROP. */
+export function dropSchema(request: APIRequestContext, port: string, schema: string) {
+  return request.post(`${API}/compare/target/exec-ddl`, {
+    data: {
+      target: compareConnection(port),
+      statement: `DROP SCHEMA IF EXISTS "${schema}" CASCADE`,
+      allow_drop: true,
+    },
+  });
+}
 
 export const e2eEnabled = process.env.ORCH_TEST_E2E === "true";
 

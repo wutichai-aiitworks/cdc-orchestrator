@@ -6,6 +6,8 @@ import {
   compareConnection,
   db,
   demoSourceReachable,
+  dropReplicationSlot,
+  dropSchema,
   e2eEnabled,
   expectError,
   expectStatus,
@@ -263,15 +265,10 @@ test.describe("profiles — end-to-end replication (ORCH_TEST_E2E=true)", () => 
       await request.delete(`/connect/connectors/${encodeURIComponent(name)}`).catch(() => undefined);
     }
     if (slot) {
-      // exec-ddl returns no rows, so retry the idempotent drop while the slot goes inactive.
+      // Retry while the slot goes inactive; psql because exec-ddl only runs schema DDL (B-11).
       for (let i = 0; i < 6; i++) {
         await new Promise((r) => setTimeout(r, 3000));
-        await request.post(`${API}/compare/target/exec-ddl`, {
-          data: {
-            target: compareConnection(db.sourcePort),
-            statement: `SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = '${slot}' AND NOT active`,
-          },
-        });
+        if (dropReplicationSlot(db.sourcePort, slot)) break;
       }
     }
     if (topicPrefix) {
@@ -280,9 +277,7 @@ test.describe("profiles — end-to-end replication (ORCH_TEST_E2E=true)", () => 
         if (String(t.name).startsWith(`${topicPrefix}.`)) await request.delete(`${API}/topics/${t.name}`);
       }
     }
-    await request.post(`${API}/compare/target/exec-ddl`, {
-      data: { target: compareConnection(db.targetPort), statement: `DROP SCHEMA IF EXISTS "${targetSchema}" CASCADE` },
-    });
+    await dropSchema(request, db.targetPort, targetSchema);
   });
 
   test("sync_once start creates RUNNING source + sink connectors", async ({ request }) => {
@@ -443,8 +438,8 @@ test.describe("profiles — test initial sync stops afterwards (ORCH_TEST_E2E=tr
   const target = compareConnection(db.targetPort);
   let profile: any;
 
-  const ddl = (request: any, statement: string) =>
-    request.post(`${API}/compare/target/exec-ddl`, { data: { target, statement } });
+  const ddl = (request: any, statement: string, allow_drop = false) =>
+    request.post(`${API}/compare/target/exec-ddl`, { data: { target, statement, allow_drop } });
   const ownConnectors = async (request: any) =>
     ((await (await request.get("/connect/connectors")).text()).match(new RegExp(`"cdc-${name}[^"]*"`, "g")) ?? []).map(
       (n: string) => n.replace(/"/g, "")
@@ -460,13 +455,15 @@ test.describe("profiles — test initial sync stops afterwards (ORCH_TEST_E2E=tr
     test.skip(!(await demoSourceReachable(request)), DEMO_UNREACHABLE);
     // Target table with an extra `__deleted` column, as left by a Debezium sink — the copy
     // must still succeed (it copies shared columns by name).
+    // One statement per exec-ddl call (B-11).
+    for (const statement of [
+      `CREATE SCHEMA IF NOT EXISTS "${schema}"`,
+      `CREATE TABLE IF NOT EXISTS "${schema}".flights (LIKE bookings.flights INCLUDING DEFAULTS)`,
+    ]) {
+      await expectStatus(await ddl(request, statement), 200);
+    }
     await expectStatus(
-      await ddl(
-        request,
-        `CREATE SCHEMA IF NOT EXISTS "${schema}"; ` +
-          `CREATE TABLE IF NOT EXISTS "${schema}".flights (LIKE bookings.flights INCLUDING DEFAULTS); ` +
-          `ALTER TABLE "${schema}".flights ADD COLUMN IF NOT EXISTS __deleted text`
-      ),
+      await ddl(request, `ALTER TABLE "${schema}".flights ADD COLUMN IF NOT EXISTS __deleted text`),
       200
     );
     profile = await createProfile(request, name, {
@@ -501,7 +498,7 @@ test.describe("profiles — test initial sync stops afterwards (ORCH_TEST_E2E=tr
     const prefix = name.replace(/-/g, "_");
     const topics = await json(await request.get(`${API}/topics?search=${prefix}&page_size=50`)).catch(() => ({ items: [] }));
     for (const t of topics.items ?? []) await request.delete(`${API}/topics/${t.name}`);
-    await ddl(request, `DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    await dropSchema(request, db.targetPort, schema);
   });
 
   test("row_limit is rejected for logical (WAL) pipelines", async ({ request }) => {
@@ -534,7 +531,7 @@ test.describe("profiles — test initial sync stops afterwards (ORCH_TEST_E2E=tr
   });
 
   test("a failing test still removes its connectors and ends failed", async ({ request }) => {
-    await expectStatus(await ddl(request, `DROP TABLE "${schema}".flights`), 200);
+    await expectStatus(await ddl(request, `DROP TABLE "${schema}".flights`, true), 200);
     const res = await request.post(`${API}/profiles/${profile.id}/actions/start?row_limit=5`);
     await expectError(res, 400, /does not exist/);
     const after = (await json(await request.get(`${API}/profiles/${profile.id}`))).profile;

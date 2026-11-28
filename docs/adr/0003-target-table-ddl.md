@@ -53,7 +53,9 @@ emitted Postgres syntax for every target, with no keys.
    `BEGIN … END;` block whose string literals are checked recursively. Quoted
    identifiers and literals are blanked first, so a column named `"delete"`
    passes and a chained `; DROP` doesn't. `compare/target/exec-ddl` stays as the
-   general-purpose DDL path.
+   Schema Compare DDL path; since 2026-11-28 (B-11) it too is guarded: one
+   CREATE/ALTER/DROP of a schema, table or index per call, DROP only with
+   `allow_drop: true` (`src/ddl_guard.rs`).
 
 ## Rejected
 

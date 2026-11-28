@@ -5108,8 +5108,8 @@
     },
     "/cdc/compare/target/exec-ddl": {
       "post": {
-        "summary": "Execute one DDL statement on a connection (Schema Compare apply)",
-        "description": "Runs the statement as-is via jdbc-admin. Powerful by design — restrict who can\nreach this endpoint (bearer token) in shared environments.\n",
+        "summary": "Execute one schema DDL statement on a connection (Schema Compare apply)",
+        "description": "Accepts exactly one statement: `CREATE SCHEMA`, `CREATE [UNIQUE] INDEX`,\n`CREATE TABLE`, `ALTER TABLE`, `DROP SCHEMA`, `DROP TABLE` or `DROP INDEX`.\nEverything else is refused with 400 before any connection is opened (B-11):\na second statement after `;`, comments, PostgreSQL dollar quoting, unterminated\nquotes, and data or permission keywords outside quotes (`SELECT`, `INSERT`,\n`UPDATE`/`DELETE` other than `ON UPDATE`/`ON DELETE`, `TRUNCATE`, `GRANT`,\n`COPY`, `CALL`, `EXEC`, `DO`, `OWNER`, `AUTHORIZATION` …).\n\n`DROP …` and `ALTER TABLE … DROP …` also need `allow_drop: true`.\nExpressions inside accepted DDL (DEFAULT, CHECK, index expressions) still run\non the database, so use least-privilege target credentials. Every call is\naudited as `compare.exec_ddl`.\n",
         "operationId": "execCompareDdl",
         "tags": [
           "Compare"
@@ -11598,7 +11598,13 @@
           },
           "statement": {
             "type": "string",
+            "description": "One schema DDL statement (see the endpoint description).",
             "example": "CREATE SCHEMA IF NOT EXISTS analytics"
+          },
+          "allow_drop": {
+            "type": "boolean",
+            "default": false,
+            "description": "Required for DROP statements and ALTER TABLE … DROP."
           }
         }
       },

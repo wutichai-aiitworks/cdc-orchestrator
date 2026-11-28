@@ -2696,10 +2696,20 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
   /cdc/compare/target/exec-ddl:
     post:
-      summary: Execute one DDL statement on a connection (Schema Compare apply)
+      summary: Execute one schema DDL statement on a connection (Schema Compare apply)
       description: |
-        Runs the statement as-is via jdbc-admin. Powerful by design — restrict who can
-        reach this endpoint (bearer token) in shared environments.
+        Accepts exactly one statement: `CREATE SCHEMA`, `CREATE [UNIQUE] INDEX`,
+        `CREATE TABLE`, `ALTER TABLE`, `DROP SCHEMA`, `DROP TABLE` or `DROP INDEX`.
+        Everything else is refused with 400 before any connection is opened (B-11):
+        a second statement after `;`, comments, PostgreSQL dollar quoting, unterminated
+        quotes, and data or permission keywords outside quotes (`SELECT`, `INSERT`,
+        `UPDATE`/`DELETE` other than `ON UPDATE`/`ON DELETE`, `TRUNCATE`, `GRANT`,
+        `COPY`, `CALL`, `EXEC`, `DO`, `OWNER`, `AUTHORIZATION` …).
+
+        `DROP …` and `ALTER TABLE … DROP …` also need `allow_drop: true`.
+        Expressions inside accepted DDL (DEFAULT, CHECK, index expressions) still run
+        on the database, so use least-privilege target credentials. Every call is
+        audited as `compare.exec_ddl`.
       operationId: execCompareDdl
       tags: [Compare]
       requestBody:
@@ -5157,7 +5167,14 @@ components:
       required: [target, statement]
       properties:
         target: { $ref: "#/components/schemas/SchemaCompareConn" }
-        statement: { type: string, example: "CREATE SCHEMA IF NOT EXISTS analytics" }
+        statement:
+          type: string
+          description: One schema DDL statement (see the endpoint description).
+          example: "CREATE SCHEMA IF NOT EXISTS analytics"
+        allow_drop:
+          type: boolean
+          default: false
+          description: Required for DROP statements and ALTER TABLE … DROP.
     CopyDataRequest:
       type: object
       required: [source, target, tables]

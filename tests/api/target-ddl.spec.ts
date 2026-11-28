@@ -7,6 +7,7 @@ import {
   compareConnection,
   db,
   demoSourceReachable,
+  dropSchema,
   expectError,
   expectStatus,
   json,
@@ -27,9 +28,7 @@ test.beforeAll(async ({ request }) => {
 test.afterAll(async ({ request }) => {
   if (demo) {
     // The create endpoint refuses DROP by design; clean up through the compare DDL endpoint.
-    await request.post(`${API}/compare/target/exec-ddl`, {
-      data: { target: compareConnection(db.targetPort), statement: `DROP SCHEMA IF EXISTS "${scratchSchema}" CASCADE` },
-    });
+    await dropSchema(request, db.targetPort, scratchSchema);
   }
 });
 
