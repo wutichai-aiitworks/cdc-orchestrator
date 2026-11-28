@@ -633,7 +633,10 @@ pub fn build_incremental_sink_config(
     cfg.insert("primary.key.fields".into(), pk_fields.join(","));
     cfg.insert("schema.evolution".into(), "basic".into());
     cfg.insert("quote.identifiers".into(), "true".into());
-    cfg.insert("table.name.format".into(), "${topic}".into());
+    cfg.insert(
+        "table.name.format".into(),
+        reconcile::sink_table_name_format(&db_type, jdbc_target_schema(profile))?,
+    );
     reconcile::apply_sink_transforms(&mut cfg, profile, false);
     reconcile::apply_sink_error_policy(&mut cfg, profile);
     reconcile::apply_avro_converters(&mut cfg, schema_registry_url);
@@ -880,6 +883,8 @@ mod tests {
         assert_eq!(cfg.get("delete.enabled").unwrap(), "false");
         assert_eq!(cfg.get("primary.key.mode").unwrap(), "record_value");
         assert_eq!(cfg.get("primary.key.fields").unwrap(), "id");
+        // B-01: no mapping → source schema, schema-qualified.
+        assert_eq!(cfg.get("table.name.format").unwrap(), "bookings.${topic}");
         assert_eq!(
             cfg.get("topics.regex").unwrap(),
             "large_tables\\.(tickets|airports_data)"

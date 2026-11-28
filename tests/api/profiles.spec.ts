@@ -350,24 +350,35 @@ test.describe("profiles — end-to-end replication (ORCH_TEST_E2E=true)", () => 
     expect(count).toBe(sourceCount);
   });
 
-  test("KNOWN BUG: sink writes to the mapped target schema (schema-qualified table)", async ({ request }) => {
-    test.fail(true, "sink uses currentSchema + unqualified table.name.format; Debezium resolves an existing same-named table in another schema — see docs/testing/api-test-plan.md");
+  test("sink writes to the mapped target schema (schema-qualified table, B-01)", async ({ request }) => {
     test.skip(!profile, "previous step did not start the pipeline");
     const cfg = await connectorConfig(request, sinkConnector);
     expect(cfg?.["table.name.format"] ?? "").toMatch(new RegExp(`^"?${targetSchema}"?\\.`));
   });
 
-  test("KNOWN BUG: sink sees new topics without the 5-minute regex metadata delay", async ({ request }) => {
-    test.fail(true, "sink subscribes via topics.regex before topics exist; first data waits for metadata.max.age.ms (5 min) — see docs/testing/api-test-plan.md");
+  test("sink sees new topics without the 5-minute regex metadata delay (B-03)", async ({ request }) => {
     test.skip(!profile, "previous step did not start the pipeline");
     const cfg = (await connectorConfig(request, sinkConnector)) ?? {};
     const fastRefresh = Number(cfg["consumer.override.metadata.max.age.ms"] ?? Infinity) <= 30_000;
     expect(Boolean(cfg["topics"]) || fastRefresh).toBe(true);
   });
 
-  test.fixme("rows land in the mapped target schema", async () => {
-    // Enable once the two sink bugs above are fixed: poll
-    // POST /compare/table/count on { targetSchema, smallTable } until it equals sourceCount.
+  test("rows land in the mapped target schema (B-01)", async ({ request }) => {
+    test.skip(!profile, "previous step did not start the pipeline");
+    // The orchestrator creates the missing schema; the sink auto-creates the table in it.
+    const count = await waitFor(
+      async () => {
+        const res = await request.post(`${API}/compare/table/count`, {
+          data: { connection: compareConnection(db.targetPort), schema: targetSchema, table: db.smallTable },
+        });
+        if (!res.ok()) return undefined;
+        const n = (await json(res)).count as number;
+        return n >= sourceCount ? n : undefined;
+      },
+      120_000,
+      `${targetSchema}.${db.smallTable} to hold ${sourceCount} rows`
+    );
+    expect(count).toBe(sourceCount);
   });
 
   test("deleting the profile removes its connectors and drops its replication slot (B-02)", async ({ request }) => {

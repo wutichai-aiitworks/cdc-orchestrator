@@ -491,7 +491,12 @@ pub fn build_trigger_sink_config(
     // uppercase Oracle fields (OP, SOURCE_SCHEMA, …) onto the lowercase table.
     cfg.insert("schema.evolution".into(), "none".into());
     cfg.insert("quote.identifiers".into(), "true".into());
-    cfg.insert("table.name.format".into(), INBOX.into());
+    // Schema-qualified for the same reason as the replica sink (B-01): an unqualified
+    // `inbox` is looked up in every schema of the target.
+    cfg.insert(
+        "table.name.format".into(),
+        format!("{CAPTURE_SCHEMA}.{INBOX}"),
+    );
 
     // Preserve the trigger sink's existing DLQ behavior even when the profile uses
     // the backward-compatible fail_fast default.
@@ -1044,6 +1049,7 @@ pub(crate) mod tests {
         assert!(!src.contains_key("errors.tolerance"));
 
         let sink = build_trigger_sink_config(&profile(), "http://cdc-message:8081").unwrap();
+        assert_eq!(sink.get("table.name.format").unwrap(), "hyper_cdc.inbox");
         assert_eq!(sink.get("errors.tolerance").unwrap(), "all");
         assert_eq!(
             sink.get("errors.deadletterqueue.topic.name").unwrap(),

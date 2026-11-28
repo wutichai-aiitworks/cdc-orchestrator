@@ -514,7 +514,10 @@ pub fn build_jdbc_sink_config(
     cfg.insert("primary.key.mode".into(), "record_key".into());
     cfg.insert("schema.evolution".into(), "basic".into());
     cfg.insert("quote.identifiers".into(), "true".into());
-    cfg.insert("table.name.format".into(), "${topic}".into());
+    cfg.insert(
+        "table.name.format".into(),
+        sink_table_name_format(&db_type, jdbc_target_schema(profile))?,
+    );
     // Native Postgres `point` is mapped to PostGIS ST_GeomFromWKB; skip it so
     // auto-create works on stock postgres:17 (no PostGIS on arm64).
     cfg.insert("field.exclude.list".into(), "coordinates".into());
@@ -546,6 +549,94 @@ pub(crate) fn source_table_include_list(profile: &CdcProfile) -> Vec<String> {
             .collect();
     }
     Vec::new()
+}
+
+/// `table.name.format` for a Debezium JDBC sink writing into `schema` (B-01).
+///
+/// On Postgres the table is always schema-qualified. Debezium 2.7 parses a one-part
+/// name as `TableId(null, null, table)` and looks it up through JDBC metadata with no
+/// schema filter, so `currentSchema` alone did not stop it from upserting into a
+/// same-named table in another schema (and it never created the mapped one). A
+/// two-part name parses as `(schema, table)` because Postgres supports schemas.
+/// `currentSchema` stays on the URL: `connector_meta` reads the target schema from it.
+///
+/// Other targets keep `${topic}`; their schema/catalog semantics differ (MySQL's
+/// "schema" is the database) and B-01 was reproduced on Postgres only.
+pub(crate) fn sink_table_name_format(db_type: &str, schema: &str) -> Result<String, AppError> {
+    match db_type {
+        "postgres" | "postgresql" => {
+            let schema = schema.trim();
+            // Debezium splits the format on '.', and a quoted part would be re-quoted.
+            if schema.is_empty() || schema.contains('.') || schema.contains('"') {
+                return Err(AppError::BadRequest(format!(
+                    "target schema '{schema}' cannot be used by the JDBC sink: \
+                     it must be non-empty and contain no '.' or '\"'"
+                )));
+            }
+            Ok(format!("{schema}.${{topic}}"))
+        }
+        _ => Ok("${topic}".into()),
+    }
+}
+
+/// Create the sink's Postgres target schema if it is missing (B-01).
+///
+/// With a schema-qualified `table.name.format`, Debezium's auto-create runs
+/// `CREATE TABLE "schema"."table"` and fails when the schema does not exist. Existence
+/// is checked first, so a login without `CREATE` on the database works whenever the
+/// schema is already there. Trigger capture is skipped: its sink writes the
+/// `hyper_cdc` inbox, which `install_target_apply` creates.
+pub(crate) async fn ensure_target_schema(profile: &CdcProfile) -> Result<(), AppError> {
+    if profile.pattern != ProfilePattern::SourceToTarget
+        || profile.source.capture_mode == crate::models::CaptureMode::Trigger
+    {
+        return Ok(());
+    }
+    let Some(target) = profile.target.as_ref() else {
+        return Ok(());
+    };
+    if !matches!(
+        target.target_type.trim().to_ascii_lowercase().as_str(),
+        "postgres" | "postgresql"
+    ) {
+        return Ok(());
+    }
+    let schema = jdbc_target_schema(profile).to_string();
+    let insight = crate::connector_catalog::insight_from_connection("postgres", &target.connection);
+    let client = crate::connector_catalog::postgres_client(&insight).await?;
+    let exists = client
+        .query_opt("SELECT 1 FROM pg_namespace WHERE nspname = $1", &[&schema])
+        .await
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "could not check target schema \"{schema}\": {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
+            ))
+        })?
+        .is_some();
+    if exists {
+        return Ok(());
+    }
+    client
+        .batch_execute(&format!(
+            "CREATE SCHEMA IF NOT EXISTS {}",
+            quote_pg_ident(&schema)
+        ))
+        .await
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "target schema \"{schema}\" does not exist and could not be created: {}. \
+                 Create it on the target, or grant CREATE on the database to the sink login.",
+                crate::connector_catalog::postgres_ddl_detail(&e)
+            ))
+        })?;
+    info!(profile = %profile.name, schema = %schema, "created missing target schema for sink");
+    Ok(())
+}
+
+/// Postgres double-quoted identifier (embedded quotes doubled).
+fn quote_pg_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
 }
 
 pub(crate) fn jdbc_target_schema(profile: &CdcProfile) -> &str {
@@ -1046,6 +1137,7 @@ pub async fn reconcile_start(state: &AppState, profile: &mut CdcProfile) -> Resu
     if profile.has_managed_sink() {
         let sink_name = sink_connector_name_for(profile);
         let sink_config = build_managed_sink_config(profile, &registry)?;
+        ensure_target_schema(profile).await?;
         upsert_connector(state, &sink_name, &sink_config).await?;
         ensure_running(state, &sink_name).await;
         profile.sink_connector_name = Some(sink_name);
@@ -2531,6 +2623,50 @@ mod tests {
             .get("connection.url")
             .unwrap()
             .contains("currentSchema=public"));
+        // B-01: the sink table is schema-qualified, not resolved across schemas.
+        assert_eq!(cfg.get("table.name.format").unwrap(), "public.${topic}");
+    }
+
+    #[test]
+    fn sink_table_name_is_qualified_with_the_mapped_target_schema() {
+        let profile = profile_with_mapping(TableMapping {
+            source_schema: "bookings".into(),
+            source_table: "airplanes_data".into(),
+            target_schema: "pw_b01".into(),
+            target_table: "airplanes_data".into(),
+            identical: false,
+            columns: vec![],
+            pk_columns: vec![],
+        });
+        let cfg = build_jdbc_sink_config(&profile, "http://cdc-message:8081").unwrap();
+        assert_eq!(cfg.get("table.name.format").unwrap(), "pw_b01.${topic}");
+    }
+
+    #[test]
+    fn sink_table_name_format_by_target_type() {
+        assert_eq!(
+            sink_table_name_format("postgres", " analytics ").unwrap(),
+            "analytics.${topic}"
+        );
+        assert_eq!(
+            sink_table_name_format("postgresql", "Sales_TH").unwrap(),
+            "Sales_TH.${topic}"
+        );
+        // Non-Postgres targets are unchanged.
+        for db in ["mysql", "mariadb", "sqlserver", "oracle"] {
+            assert_eq!(sink_table_name_format(db, "x").unwrap(), "${topic}");
+        }
+        // Names Debezium would split or re-quote are refused, not silently mangled.
+        for bad in ["", "  ", "a.b", "we\"ird"] {
+            assert!(sink_table_name_format("postgres", bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn quote_pg_ident_doubles_embedded_quotes() {
+        assert_eq!(quote_pg_ident("pw_b01"), "\"pw_b01\"");
+        assert_eq!(quote_pg_ident("สาขา"), "\"สาขา\"");
+        assert_eq!(quote_pg_ident("a\"b"), "\"a\"\"b\"");
     }
 
     #[test]

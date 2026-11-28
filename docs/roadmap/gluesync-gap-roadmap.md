@@ -66,9 +66,9 @@ Public material does not describe GlueSync's conflict rules in detail; confirm b
 ## Order of work
 
 ### R0 — Credibility fixes (before any comparison claim)
-- B-01: the sink writes into the wrong schema.
+- ~~B-01: the sink writes into the wrong schema.~~ Fixed 2026-11-28.
 - B-02: deleting a profile orphans the replication slot, so WAL grows.
-- B-03: up to 5 minutes before first data arrives (`docs/testing/api-test-plan.md:61-77`).
+- ~~B-03: up to 5 minutes before first data arrives~~ (`docs/testing/api-test-plan.md:61-77`). Fixed 2026-11-04.
 - Set `schema.history.internal.kafka.*` so MySQL, SQL Server and Oracle sources start, then live-verify each one.
 
 ### R1 — Sources & targets (agreed focus)
