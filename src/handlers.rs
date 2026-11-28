@@ -3003,7 +3003,7 @@ pub async fn create_target_tables(
         )));
     }
     for (i, stmt) in statements.iter().enumerate() {
-        ensure_create_only_ddl(stmt)
+        crate::ddl_guard::check_create_only(&req.target.target_type, stmt)
             .map_err(|e| AppError::BadRequest(format!("statement {}: {e}", i + 1)))?;
     }
 
@@ -3058,132 +3058,6 @@ pub async fn create_target_tables(
 }
 
 const TARGET_DDL_MAX_STATEMENTS: usize = 500;
-
-/// Accept only object-creation DDL: CREATE SCHEMA/TABLE/INDEX, optionally behind a
-/// SQL Server `IF ...` guard or inside an Oracle `BEGIN EXECUTE IMMEDIATE ... END;` block.
-/// Quoted identifiers and string literals are blanked before the keyword checks so
-/// a column named "DELETE" is fine, while a smuggled `; DROP TABLE` is not.
-fn ensure_create_only_ddl(statement: &str) -> Result<(), String> {
-    let bare = strip_sql_quoted(statement).to_ascii_uppercase();
-    let words: Vec<&str> = bare
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let Some(first) = words.first() else {
-        return Err("empty statement".into());
-    };
-    if !matches!(*first, "CREATE" | "IF" | "BEGIN") {
-        return Err(format!("only CREATE statements are allowed (got {first})"));
-    }
-    // IF / BEGIN wrappers may carry the DDL as a string literal (EXEC N'...',
-    // EXECUTE IMMEDIATE '...'); validate each literal as a statement of its own.
-    let wrapped = matches!(*first, "IF" | "BEGIN");
-    let literals: Vec<String> = if wrapped {
-        sql_string_literals(statement)
-            .into_iter()
-            .map(|l| l.replace("''", "'"))
-            .filter(|l| {
-                let head = l.trim_start().to_ascii_uppercase();
-                head.starts_with("CREATE")
-                    || head.starts_with("DROP")
-                    || head.starts_with("ALTER")
-                    || head.starts_with("TRUNCATE")
-                    || head.starts_with("DELETE")
-                    || head.starts_with("INSERT")
-                    || head.starts_with("UPDATE")
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if !words.contains(&"CREATE") && literals.is_empty() {
-        return Err("statement does not create anything".into());
-    }
-    const FORBIDDEN: &[&str] = &[
-        "DROP", "TRUNCATE", "DELETE", "UPDATE", "INSERT", "MERGE", "ALTER", "GRANT", "REVOKE",
-        "RENAME", "COPY", "CALL", "SHUTDOWN", "KILL",
-    ];
-    if let Some(bad) = words.iter().find(|w| FORBIDDEN.contains(w)) {
-        return Err(format!("{bad} is not allowed here"));
-    }
-    for literal in &literals {
-        ensure_create_only_ddl(literal)?;
-    }
-    Ok(())
-}
-
-/// Replace quoted identifiers ("x", [x], `x`) and string literals ('x') with spaces.
-fn strip_sql_quoted(sql: &str) -> String {
-    let mut out = String::with_capacity(sql.len());
-    let mut chars = sql.chars().peekable();
-    while let Some(c) = chars.next() {
-        let close = match c {
-            '"' => Some('"'),
-            '`' => Some('`'),
-            '[' => Some(']'),
-            '\'' => Some('\''),
-            _ => None,
-        };
-        let Some(close) = close else {
-            out.push(c);
-            continue;
-        };
-        out.push(' ');
-        while let Some(n) = chars.next() {
-            if n == close {
-                // Doubled quote ('' or "") is an escaped quote, not the end.
-                if (close == '\'' || close == '"') && chars.peek() == Some(&close) {
-                    chars.next();
-                    continue;
-                }
-                break;
-            }
-        }
-        out.push(' ');
-    }
-    out
-}
-
-fn skip_delimited_identifier(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, close: char) {
-    for n in chars.by_ref() {
-        if n == close {
-            break;
-        }
-    }
-}
-
-fn read_sql_single_quoted(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
-    let mut lit = String::new();
-    while let Some(n) = chars.next() {
-        if n == '\'' {
-            if chars.peek() == Some(&'\'') {
-                chars.next();
-                lit.push_str("''");
-                continue;
-            }
-            break;
-        }
-        lit.push(n);
-    }
-    lit
-}
-
-/// Contents of top-level '...' literals (escaped '' kept as-is).
-fn sql_string_literals(sql: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut chars = sql.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' | '`' | '[' => {
-                let close = if c == '[' { ']' } else { c };
-                skip_delimited_identifier(&mut chars, close);
-            }
-            '\'' => out.push(read_sql_single_quoted(&mut chars)),
-            _ => {}
-        }
-    }
-    out
-}
 
 pub async fn validate_target(
     State(state): State<AppState>,
@@ -4059,37 +3933,6 @@ mod tests {
         // Released: the slot can be taken again.
         ProfileActionGuard::acquire(&locks, a, "start").unwrap();
         drop(other);
-    }
-
-    #[test]
-    fn target_ddl_guard_accepts_generated_create_statements() {
-        for ok in [
-            r#"CREATE SCHEMA IF NOT EXISTS "pandora""#,
-            r#"CREATE TABLE IF NOT EXISTS "pandora"."pm_probrand" ("delete" INTEGER NOT NULL, PRIMARY KEY ("delete"))"#,
-            r#"CREATE UNIQUE INDEX IF NOT EXISTS "uq_sku" ON "s"."t" ("sku")"#,
-            "IF OBJECT_ID(N'[dbo].[t]', N'U') IS NULL CREATE TABLE [dbo].[t] ([update] INT)",
-            "IF SCHEMA_ID(N'sales') IS NULL EXEC(N'CREATE SCHEMA [sales]')",
-            "BEGIN\n  EXECUTE IMMEDIATE 'CREATE TABLE \"S\".\"T\" (\"C\" VARCHAR2(10 CHAR) DEFAULT ''x'')';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE != -955 THEN RAISE; END IF;\nEND;",
-            "CREATE TABLE IF NOT EXISTS `s`.`t` (`id` INT, KEY `ix` (`id`))",
-        ] {
-            assert!(ensure_create_only_ddl(ok).is_ok(), "should accept: {ok}");
-        }
-    }
-
-    #[test]
-    fn target_ddl_guard_rejects_destructive_statements() {
-        for bad in [
-            r#"DROP TABLE "s"."t""#,
-            r#"CREATE TABLE "s"."t" (id INT); DROP TABLE "s"."u""#,
-            "TRUNCATE TABLE t",
-            "ALTER TABLE t ADD c INT",
-            "BEGIN EXECUTE IMMEDIATE 'DROP TABLE T'; END;",
-            "SELECT 1",
-            "IF 1=1 DELETE FROM t",
-            "IF SCHEMA_ID(N's') IS NULL EXEC(N'DROP SCHEMA [s]')",
-        ] {
-            assert!(ensure_create_only_ddl(bad).is_err(), "should reject: {bad}");
-        }
     }
 
     use super::*;

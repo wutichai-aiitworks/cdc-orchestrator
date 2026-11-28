@@ -97,6 +97,237 @@ pub(crate) fn check(db_type: &str, statement: &str) -> Result<DdlCheck, String> 
     })
 }
 
+/// Guard for `POST /profiles/catalog/target/ddl` (the wizard's "Create table"): one
+/// CREATE SCHEMA/TABLE/[UNIQUE] INDEX statement, checked like `check`, or one of the
+/// existence wrappers `targetDdl.ts` generates, matched token by token:
+///
+/// - SQL Server: `IF SCHEMA_ID('s') IS NULL EXEC(N'CREATE SCHEMA …')`,
+///   `IF OBJECT_ID(N'…', N'U') IS NULL CREATE TABLE …`,
+///   `IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'…' AND object_id = OBJECT_ID(N'…')) CREATE INDEX …`;
+/// - Oracle: `BEGIN EXECUTE IMMEDIATE '<create>'; EXCEPTION WHEN OTHERS THEN IF SQLCODE
+///   NOT IN (-955, …) THEN RAISE; END IF; END;`.
+///
+/// The DDL inside a wrapper (the guarded tail or the string literal) must pass the same
+/// single-CREATE check, so a wrapper cannot carry a second statement either.
+pub(crate) fn check_create_only(db_type: &str, statement: &str) -> Result<DdlCheck, String> {
+    let vendor = db_type.trim().to_ascii_lowercase();
+    let tokens = tokenize(db_type, statement)?;
+    match tokens.first().map(|t| t.text.as_str()) {
+        Some("IF") if matches!(vendor.as_str(), "sqlserver" | "mssql") => {
+            sqlserver_guarded(db_type, statement, &tokens)
+        }
+        Some("BEGIN") if vendor == "oracle" => oracle_guarded(db_type, &tokens),
+        _ => create_only(db_type, statement),
+    }
+}
+
+fn create_only(db_type: &str, statement: &str) -> Result<DdlCheck, String> {
+    let only_create =
+        || "only CREATE SCHEMA, CREATE TABLE or CREATE [UNIQUE] INDEX is allowed".to_string();
+    let c = check(db_type, statement).map_err(|e| {
+        if e.starts_with("only CREATE/ALTER/DROP") {
+            only_create()
+        } else {
+            e
+        }
+    })?;
+    if c.verb != "CREATE" {
+        return Err(only_create());
+    }
+    Ok(c)
+}
+
+const MSSQL_IF_SCHEMA: &[&str] = &["IF", "SCHEMA_ID", "(", "?", ")", "IS", "NULL"];
+const MSSQL_IF_TABLE: &[&str] = &[
+    "IF",
+    "OBJECT_ID",
+    "(",
+    "N",
+    "?",
+    ",",
+    "N",
+    "?",
+    ")",
+    "IS",
+    "NULL",
+];
+const MSSQL_IF_INDEX: &[&str] = &[
+    "IF",
+    "NOT",
+    "EXISTS",
+    "(",
+    "SELECT",
+    "1",
+    "FROM",
+    "SYS",
+    ".",
+    "INDEXES",
+    "WHERE",
+    "NAME",
+    "=",
+    "N",
+    "?",
+    "AND",
+    "OBJECT_ID",
+    "=",
+    "OBJECT_ID",
+    "(",
+    "N",
+    "?",
+    ")",
+    ")",
+];
+const MSSQL_EXEC: &[&str] = &["EXEC", "(", "N", "?", ")"];
+const ORACLE_HEAD: &[&str] = &[
+    "BEGIN",
+    "EXECUTE",
+    "IMMEDIATE",
+    "?",
+    ";",
+    "EXCEPTION",
+    "WHEN",
+    "OTHERS",
+    "THEN",
+    "IF",
+    "SQLCODE",
+];
+const ORACLE_TAIL: &[&str] = &["THEN", "RAISE", ";", "END", "IF", ";", "END"];
+
+/// Which object a SQL Server IF guard tests for, from the shape of its condition.
+fn sqlserver_guard_object(cond: &[Token]) -> Option<&'static str> {
+    if same_shape(cond, MSSQL_IF_SCHEMA) {
+        Some("SCHEMA")
+    } else if same_shape(cond, MSSQL_IF_TABLE) && cond[7].literal.as_deref() == Some("U") {
+        Some("TABLE")
+    } else if same_shape(cond, MSSQL_IF_INDEX) {
+        Some("INDEX")
+    } else {
+        None
+    }
+}
+
+fn sqlserver_guarded(db_type: &str, sql: &str, tokens: &[Token]) -> Result<DdlCheck, String> {
+    let unexpected = || "unrecognised SQL Server IF guard".to_string();
+    let split = tokens
+        .iter()
+        .position(|t| t.text == "CREATE" || t.text == "EXEC")
+        .ok_or_else(unexpected)?;
+    let (cond, body) = tokens.split_at(split);
+    let expected = sqlserver_guard_object(cond).ok_or_else(unexpected)?;
+    let inner = match (expected, body[0].text.as_str()) {
+        ("SCHEMA", "EXEC") => {
+            let body = trim_terminators(body);
+            if !same_shape(body, MSSQL_EXEC) {
+                return Err(unexpected());
+            }
+            create_only(db_type, body[3].literal.as_deref().unwrap_or_default())?
+        }
+        ("TABLE" | "INDEX", "CREATE") => create_only(db_type, &sql[body[0].offset..])?,
+        _ => return Err(unexpected()),
+    };
+    if inner.object != expected {
+        return Err(format!(
+            "the guard checks for a {expected} but the statement creates a {}",
+            inner.object
+        ));
+    }
+    Ok(inner)
+}
+
+fn oracle_guarded(db_type: &str, tokens: &[Token]) -> Result<DdlCheck, String> {
+    let tokens = trim_terminators(tokens);
+    let (head, tail) = (ORACLE_HEAD.len(), ORACLE_TAIL.len());
+    let recognised = tokens.len() > head + tail
+        && same_shape(&tokens[..head], ORACLE_HEAD)
+        && same_shape(&tokens[tokens.len() - tail..], ORACLE_TAIL)
+        && is_error_code_test(&tokens[head..tokens.len() - tail]);
+    if !recognised {
+        return Err("unrecognised Oracle PL/SQL block".into());
+    }
+    create_only(db_type, tokens[3].literal.as_deref().unwrap_or_default())
+}
+
+/// `NOT IN (-955, -1408)`, `!= -955` or `<> -955`.
+fn is_error_code_test(tokens: &[Token]) -> bool {
+    let t: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+    let codes = |list: &[&str]| {
+        !list.is_empty()
+            && list
+                .split(|x| *x == ",")
+                .all(|c| c.len() == 2 && c[0] == "-" && c[1].chars().all(|d| d.is_ascii_digit()))
+    };
+    match t.as_slice() {
+        ["NOT", "IN", "(", list @ .., ")"] => codes(list),
+        ["!", "=", rest @ ..] | ["<", ">", rest @ ..] => codes(rest),
+        _ => false,
+    }
+}
+
+fn same_shape(tokens: &[Token], shape: &[&str]) -> bool {
+    tokens.len() == shape.len() && tokens.iter().zip(shape).all(|(t, s)| t.text == *s)
+}
+
+fn trim_terminators(tokens: &[Token]) -> &[Token] {
+    let end = tokens
+        .iter()
+        .rposition(|t| t.text != ";")
+        .map_or(0, |i| i + 1);
+    &tokens[..end]
+}
+
+/// One token of a statement: an upper-cased word or number, a single punctuation
+/// character, `?` for a string literal (its unescaped text in `literal`) or `#` for a
+/// quoted identifier. `offset` is the byte offset where it starts.
+struct Token {
+    text: String,
+    literal: Option<String>,
+    offset: usize,
+}
+
+fn tokenize(db_type: &str, sql: &str) -> Result<Vec<Token>, String> {
+    let dialect = Dialect::of(db_type);
+    let indexed: Vec<(usize, char)> = sql.char_indices().collect();
+    let chars: Vec<char> = indexed.iter().map(|(_, c)| *c).collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let (offset, c) = indexed[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if let Some(close) = dialect.quote_close(c) {
+            let end = quoted_end(&chars, i, close)?;
+            let literal = (c == '\'').then(|| {
+                let body: String = chars[i + 1..end].iter().collect();
+                body.replace("''", "'")
+            });
+            let text = if literal.is_some() { "?" } else { "#" };
+            tokens.push(Token {
+                text: text.into(),
+                literal,
+                offset,
+            });
+            i = end + 1;
+            continue;
+        }
+        dialect.reject_hidden_code(c, chars.get(i + 1).copied())?;
+        let word = chars[i..]
+            .iter()
+            .take_while(|ch| ch.is_ascii_alphanumeric() || **ch == '_')
+            .count()
+            .max(1);
+        let text: String = chars[i..i + word].iter().collect();
+        tokens.push(Token {
+            text: text.to_ascii_uppercase(),
+            literal: None,
+            offset,
+        });
+        i += word;
+    }
+    Ok(tokens)
+}
+
 /// The statement with every quoted identifier and string literal replaced by a space.
 /// Errors on a second statement, comments, dollar quoting or an unterminated quote.
 fn code_outside_quotes(db_type: &str, sql: &str) -> Result<String, String> {
@@ -304,5 +535,82 @@ mod tests {
             "ALTER TABLE t ADD COLUMN a int; UPDATE t SET a = 1",
         );
         err("postgres", "CREATE TABLE t (a int) UPDATE");
+    }
+
+    #[test]
+    fn create_only_accepts_what_the_wizard_generates() {
+        for (db, sql) in [
+            ("postgres", r#"CREATE SCHEMA IF NOT EXISTS "pandora""#),
+            ("postgres", r#"CREATE TABLE IF NOT EXISTS "pandora"."pm_probrand" ("delete" INTEGER NOT NULL, PRIMARY KEY ("delete"))"#),
+            ("postgres", r#"CREATE UNIQUE INDEX IF NOT EXISTS "uq_sku" ON "s"."t" ("sku")"#),
+            ("mysql", "CREATE TABLE IF NOT EXISTS `s`.`t` (\n  `id` INT,\n  KEY `ix` (`id`)\n)"),
+            ("sqlserver", "IF SCHEMA_ID('sales') IS NULL EXEC(N'CREATE SCHEMA [sales]')"),
+            ("sqlserver", "IF OBJECT_ID(N'[dbo].[t]', N'U') IS NULL\nCREATE TABLE [dbo].[t] (\n  [update] INT\n)"),
+            ("sqlserver", "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'ix_a' AND object_id = OBJECT_ID(N'[dbo].[t]'))\nCREATE UNIQUE INDEX [ix_a] ON [dbo].[t] ([a])"),
+            ("oracle", "BEGIN\n  EXECUTE IMMEDIATE 'CREATE TABLE \"S\".\"T\" (\"C\" VARCHAR2(10 CHAR) DEFAULT ''x'')';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955) THEN RAISE; END IF;\nEND;"),
+            ("oracle", "BEGIN\n  EXECUTE IMMEDIATE 'CREATE INDEX \"IX\" ON \"S\".\"T\" (\"C\")';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955, -1408) THEN RAISE; END IF;\nEND;"),
+            ("oracle", "BEGIN EXECUTE IMMEDIATE 'CREATE TABLE T (C INT)'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;"),
+        ] {
+            if let Err(e) = check_create_only(db, sql) {
+                panic!("{db}: {sql:?} rejected: {e}");
+            }
+        }
+    }
+
+    #[test]
+    fn create_only_rejects_a_second_statement_and_non_create_ddl() {
+        for (db, sql) in [
+            // The gap: these passed the old keyword guard.
+            ("postgres", "CREATE TABLE t (a int); SELECT pg_terminate_backend(1)"),
+            ("postgres", "CREATE SCHEMA s; CREATE ROLE r SUPERUSER"),
+            ("postgres", "CREATE ROLE r SUPERUSER"),
+            ("postgres", "CREATE EXTENSION dblink"),
+            ("postgres", "CREATE FUNCTION f() RETURNS int AS 'select 1' LANGUAGE sql"),
+            ("postgres", "CREATE TABLE t AS SELECT * FROM secrets"),
+            ("sqlserver", "IF OBJECT_ID(N'[dbo].[t]', N'U') IS NULL CREATE TABLE [dbo].[t] ([a] INT); EXEC xp_cmdshell 'dir'"),
+            ("sqlserver", "IF SCHEMA_ID('s') IS NULL EXEC(N'CREATE SCHEMA [s]; EXEC xp_cmdshell ''dir''')"),
+            ("oracle", "BEGIN EXECUTE IMMEDIATE 'CREATE TABLE T (C INT)'; EXECUTE IMMEDIATE 'DROP TABLE U'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;"),
+            ("oracle", "BEGIN EXECUTE IMMEDIATE 'GRANT DBA TO X'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;"),
+            ("oracle", "BEGIN EXECUTE IMMEDIATE 'CREATE TABLE T (C INT)'; EXCEPTION WHEN OTHERS THEN NULL; END;"),
+            // Previously rejected, still rejected.
+            ("postgres", r#"DROP TABLE "s"."t""#),
+            ("postgres", "TRUNCATE TABLE t"),
+            ("postgres", "ALTER TABLE t ADD c INT"),
+            ("postgres", "SELECT 1"),
+            ("sqlserver", "IF 1=1 DELETE FROM t"),
+            ("sqlserver", "IF SCHEMA_ID(N's') IS NULL EXEC(N'DROP SCHEMA [s]')"),
+            ("sqlserver", "IF OBJECT_ID(N'[dbo].[t]', N'U') IS NULL CREATE INDEX [i] ON [dbo].[t] ([a])"),
+            ("sqlserver", "IF OBJECT_ID(N'[dbo].[t]', N'P') IS NULL CREATE TABLE [dbo].[t] ([a] INT)"),
+            ("oracle", "BEGIN EXECUTE IMMEDIATE 'DROP TABLE T'; END;"),
+            // Wrappers only for their own vendor.
+            ("postgres", "IF SCHEMA_ID('s') IS NULL EXEC(N'CREATE SCHEMA [s]')"),
+            ("postgres", "BEGIN EXECUTE IMMEDIATE 'CREATE TABLE T (C INT)'; EXCEPTION WHEN OTHERS THEN IF SQLCODE != -955 THEN RAISE; END IF; END;"),
+        ] {
+            assert!(check_create_only(db, sql).is_err(), "{db}: {sql:?} accepted");
+        }
+    }
+
+    /// Every statement the wizard's generator emits (pinned by `tests/unit/targetDdl.test.ts`)
+    /// must pass the server guard, or "Create table" breaks for that target.
+    #[test]
+    fn create_only_accepts_every_statement_in_the_generator_fixture() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/target-ddl-generated.json"))
+                .expect("fixture is JSON");
+        let mut checked = 0;
+        for case in &cases {
+            let target = case["target"].as_str().expect("target");
+            for sql in case["statements"].as_array().expect("statements") {
+                let sql = sql.as_str().expect("statement");
+                if let Err(e) = check_create_only(target, sql) {
+                    panic!("{} -> {target}: {sql:?} rejected: {e}", case["source"]);
+                }
+                checked += 1;
+            }
+        }
+        assert!(
+            checked >= 20,
+            "fixture looks truncated ({checked} statements)"
+        );
     }
 }

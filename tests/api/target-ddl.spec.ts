@@ -39,6 +39,11 @@ test.describe("target DDL — guard", () => {
     ["ALTER", `ALTER TABLE "${scratchSchema}"."x" ADD c INT`],
     ["DML", `INSERT INTO "${scratchSchema}"."x" VALUES (1)`],
     ["Oracle wrapper hiding DROP", `BEGIN EXECUTE IMMEDIATE 'DROP TABLE X'; END;`],
+    // Passed the old keyword guard (multi-statement gap, fixed with B-11's scanner).
+    ["chained SELECT", `CREATE SCHEMA "${scratchSchema}"; SELECT pg_terminate_backend(pg_backend_pid())`],
+    ["CREATE ROLE", "CREATE ROLE pw_b11 SUPERUSER"],
+    ["CREATE EXTENSION", "CREATE EXTENSION IF NOT EXISTS dblink"],
+    ["CREATE TABLE AS SELECT", `CREATE TABLE "${scratchSchema}"."x" AS SELECT * FROM pg_authid`],
   ]) {
     test(`rejects ${label} with 400 before connecting`, async ({ request }) => {
       const res = await request.post(`${API}/profiles/catalog/target/ddl`, {

@@ -48,11 +48,18 @@ emitted Postgres syntax for every target, with no keys.
    `{target, statements[], profile_id?}`. It merges saved credentials like the
    other wizard endpoints, runs statements one at a time (Oracle and SQL Server
    JDBC run one statement per call), stops at the first failure, and writes
-   `target.create_tables` to the audit trail. A guard accepts only
-   CREATE SCHEMA/TABLE/INDEX, optionally behind an `IF` guard or inside a
-   `BEGIN … END;` block whose string literals are checked recursively. Quoted
-   identifiers and literals are blanked first, so a column named `"delete"`
-   passes and a chained `; DROP` doesn't. `compare/target/exec-ddl` stays as the
+   `target.create_tables` to the audit trail. A guard
+   (`ddl_guard::check_create_only`, since 2026-11-28) accepts exactly one
+   CREATE SCHEMA/TABLE/[UNIQUE] INDEX statement, or one of the wrappers the
+   generator emits, matched token by token: SQL Server `IF SCHEMA_ID/OBJECT_ID/
+   NOT EXISTS (… sys.indexes …)` guards and the Oracle `BEGIN EXECUTE IMMEDIATE
+   '…'; EXCEPTION … SQLCODE … END;` block. The DDL inside a wrapper must pass the
+   same single-statement check. Quotes are vendor-aware, so a column named
+   `"delete"` passes while a chained `; SELECT …`, `CREATE ROLE` or
+   `CREATE TABLE … AS SELECT` does not. (The first guard only checked that the
+   word CREATE appeared and no destructive keyword did, so those three passed.)
+   `tests/fixtures/target-ddl-generated.json` pins the generator's output; a
+   TS test keeps it current and a Rust test runs it through the guard. `compare/target/exec-ddl` stays as the
    Schema Compare DDL path; since 2026-11-28 (B-11) it too is guarded: one
    CREATE/ALTER/DROP of a schema, table or index per call, DROP only with
    `allow_drop: true` (`src/ddl_guard.rs`).

@@ -1338,8 +1338,12 @@ paths:
       summary: Create target tables (mapping step "Create table")
       description: >-
         Runs generated CREATE statements on the pipeline target one at a time, stopping at the
-        first failure. Only creation DDL is accepted. Every call is written to the audit trail
-        as `target.create_tables`.
+        first failure. Each statement must be exactly one CREATE SCHEMA, CREATE TABLE or
+        CREATE [UNIQUE] INDEX, or one of the generator's SQL Server `IF …` / Oracle
+        `BEGIN EXECUTE IMMEDIATE … END;` wrappers around one; anything else (a second
+        statement, comments, other CREATE kinds, CREATE TABLE … AS SELECT) is refused with
+        400 before connecting. Every call is written to the audit trail as
+        `target.create_tables`.
       operationId: createProfileTargetTables
       tags: [Profiles]
       requestBody:

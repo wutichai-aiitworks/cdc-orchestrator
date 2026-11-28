@@ -1,5 +1,6 @@
 // node --test --import ./tests/unit/register-ts.mjs tests/unit/*.test.ts
 import assert from "node:assert/strict"
+import { readFileSync, writeFileSync } from "node:fs"
 import { test } from "node:test"
 
 import {
@@ -158,4 +159,18 @@ test("unsupported targets return no statements", () => {
   const r = generateTargetDdl({ ...pgInput("mongodb") })
   assert.equal(r.dialect, null)
   assert.deepEqual(r.statements, [])
+})
+
+// Contract with the server guard (`src/ddl_guard.rs::check_create_only`): every statement
+// the wizard can generate is pinned in this fixture, and a Rust test feeds the same file
+// through the guard. Regenerate after a generator change with UPDATE_DDL_FIXTURE=1.
+test("generated statements match the fixture the server guard is tested against", () => {
+  const fixtureUrl = new URL("../fixtures/target-ddl-generated.json", import.meta.url)
+  const cases = ["postgres", "sqlserver", "mysql", "oracle"].flatMap((tgt) => [
+    { source: "oracle", target: tgt, statements: generateTargetDdl(oracleInput(tgt)).statements },
+    { source: "postgres", target: tgt, statements: generateTargetDdl(pgInput(tgt)).statements },
+  ])
+  const json = `${JSON.stringify(cases, null, 2)}\n`
+  if (process.env.UPDATE_DDL_FIXTURE === "1") writeFileSync(fixtureUrl, json)
+  assert.equal(readFileSync(fixtureUrl, "utf8"), json, "run with UPDATE_DDL_FIXTURE=1 to refresh the fixture")
 })
