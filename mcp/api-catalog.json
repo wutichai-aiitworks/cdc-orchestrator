@@ -827,6 +827,14 @@
  },
  {
   "method": "POST",
+  "path": "/cdc/pgdump/jobs/{job_id}/send",
+  "summary": "Send a finished job's dump file to one SFTP server (ad hoc)",
+  "tag": "Migration Tools",
+  "query": [],
+  "write": true
+ },
+ {
+  "method": "POST",
   "path": "/cdc/pgdump/test-connection",
   "summary": "Test a Postgres connection from the pgdump sidecar and describe the database",
   "tag": "Migration Tools",
@@ -1443,6 +1451,22 @@
   "tag": "Tunnels",
   "query": [],
   "write": true
+ },
+ {
+  "method": "GET",
+  "path": "/cdc/tool-events",
+  "summary": "Copy & Sync timeline across the six tools (ADR 0009)",
+  "tag": "Audit",
+  "query": [
+   "tool",
+   "profile_id",
+   "kind",
+   "status",
+   "since",
+   "until",
+   "limit"
+  ],
+  "write": false
  },
  {
   "method": "GET",

@@ -2549,6 +2549,53 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AuditEventsResponse" }
+  /cdc/tool-events:
+    get:
+      summary: Copy & Sync timeline across the six tools (ADR 0009)
+      description: |
+        Profile created / updated (field diff) / deleted, run started or refused, stop requested,
+        connection tested, and run finished (status, exit code, error, duration, stamped with the
+        job's own times) for pgcopy, pgdump, pgloader, mongocopy, redisshake and rsync. Newest first.
+        Rows come from rqlite and, without rqlite or for writes that failed there, from a bounded
+        in-memory log (`persisted` tells which). Secret-like values are masked.
+      operationId: listToolEvents
+      tags: [Audit]
+      parameters:
+        - { in: query, name: tool, schema: { type: string, enum: [pgcopy, pgdump, pgloader, mongocopy, redisshake, rsync] } }
+        - { in: query, name: profile_id, schema: { type: string } }
+        - { in: query, name: kind, schema: { type: string }, description: "Prefix `run.`, `profile.`, `connection.`, or an exact kind" }
+        - { in: query, name: status, schema: { type: string } }
+        - { in: query, name: since, schema: { type: string, format: date-time } }
+        - { in: query, name: until, schema: { type: string, format: date-time } }
+        - { in: query, name: limit, schema: { type: integer, minimum: 1, maximum: 2000, default: 500 } }
+      responses:
+        "200":
+          description: Timeline events, newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        timestamp: { type: string, format: date-time }
+                        tool: { type: string }
+                        profile_id: { type: string, nullable: true }
+                        profile_name: { type: string, nullable: true }
+                        job_id: { type: string, nullable: true }
+                        kind: { type: string }
+                        status: { type: string, nullable: true }
+                        actor: { type: string }
+                        summary: { type: string }
+                        detail: { type: object, additionalProperties: true }
+                  persisted: { type: boolean, description: true when rows are stored in rqlite }
+                  retention_days: { type: integer }
+                  limit: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
   /cdc/pipeline-logs:
     get:
       summary: Query pipeline logs across profiles
@@ -2965,6 +3012,50 @@ paths:
           content:
             application/octet-stream:
               schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /cdc/pgdump/jobs/{job_id}/send:
+    post:
+      summary: Send a finished job's dump file to one SFTP server (ad hoc)
+      description: |
+        Uploads the job's dump file from the cdc-pgdump sidecar to one SFTP destination entered for
+        this call. Nothing is saved on the profile; the sidecar appends the credential-free result to
+        the job's `uploads[]`. A secret of `********` (password, private_key, passphrase) is replaced
+        by the saved destination's secret from `profile_id`, only for the same login (host, port,
+        username); otherwise 400. Set `host_key_fingerprint` (e.g. `SHA256:…` from
+        `ssh-keygen -lf`) to pin the server key; a mismatch aborts the upload. Audited as
+        `pgdump.job.send`.
+      operationId: sendPgDumpFile
+      tags: [Migration Tools]
+      parameters: [{ $ref: "#/components/parameters/JobId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [destination]
+              properties:
+                destination:
+                  type: object
+                  required: [host, username, remote_dir]
+                  properties:
+                    name: { type: string }
+                    host: { type: string }
+                    port: { type: string, default: "22" }
+                    username: { type: string }
+                    auth: { type: string, enum: [key, password] }
+                    password: { type: string, format: password }
+                    private_key: { type: string, description: OpenSSH / PEM private key text }
+                    passphrase: { type: string, format: password }
+                    remote_dir: { type: string, description: Directory on the SFTP server; relative paths are under the SFTP user's home }
+                    host_key_fingerprint: { type: string }
+                profile_id:
+                  type: string
+                  format: uuid
+                  description: pgdump profile whose saved destination fills a redacted `********` secret
+      responses:
+        "200": { description: Upload result from the sidecar, content: { application/json: { schema: { type: object, additionalProperties: true } } } }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /cdc/pgdump/test-connection:
