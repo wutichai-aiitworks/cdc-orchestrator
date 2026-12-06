@@ -71,7 +71,7 @@ const setMetaAll = (all: boolean) => set({ metadata_fields: all ? null : [...vis
           class="rounded-lg border px-3 py-2 text-left transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
           :class="t.mode === m.key ? 'border-primary bg-brand-500/10' : 'border-border hover:bg-muted'"
           :disabled="m.key === 'document' && !doclingOn"
-          :title="m.key === 'document' && !doclingOn ? 'Docling is not in this sidecar image: set VECTORSYNC_DOCLING=true in the stack's env file and redeploy' : undefined"
+          :title="m.key === 'document' && !doclingOn ? 'Docling is not in this sidecar image: set VECTORSYNC_DOCLING=true in the env file and redeploy' : undefined"
           @click="pickMode(m.key)"
         >
           <p class="text-sm font-medium" :class="t.mode === m.key ? 'text-primary' : 'text-foreground'">{{ m.label }}</p>
