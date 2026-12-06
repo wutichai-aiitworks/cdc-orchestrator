@@ -96,7 +96,11 @@ pub async fn list_topics_paged(
     State(state): State<AppState>,
     Query(query): Query<PaginationQuery>,
 ) -> Result<Json<PagedTopicsResponse>, AppError> {
-    let mut items = load_topics(&state).await?;
+    let mut items = if query.summary.unwrap_or(false) {
+        parse_topic_list(&rpk(&state, &["topic", "list", "-i"]).await?)
+    } else {
+        load_topics(&state).await?
+    };
     if let Some(search) = query.search.as_ref().map(|s| s.trim().to_ascii_lowercase()) {
         if !search.is_empty() {
             items.retain(|t| t.name.to_ascii_lowercase().contains(&search));
@@ -167,6 +171,46 @@ pub async fn create_topic(
         audit_id,
         timestamp: Utc::now(),
     }))
+}
+
+/// Create `name` with the settings `reconcile::apply_topic_creation_defaults` gives the
+/// connectors (1 partition, RF 1, delete, 7-day retention). An existing topic is fine.
+pub(crate) async fn ensure_topic(state: &AppState, name: &str) -> Result<(), AppError> {
+    let name = validate_topic_name(name)?;
+    reject_internal(&name)?;
+    let args: Vec<String> = [
+        "topic",
+        "create",
+        name.as_str(),
+        "-p",
+        "1",
+        "-r",
+        "1",
+        "-c",
+        "cleanup.policy=delete",
+        "-c",
+        "retention.ms=604800000",
+        "-c",
+        "segment.bytes=134217728",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    match rpk_owned(state, &args).await {
+        Ok(out) if out.to_ascii_uppercase().contains("TOPIC_ALREADY_EXISTS") => Ok(()),
+        Ok(_) => Ok(()),
+        Err(e)
+            if e.to_string()
+                .to_ascii_uppercase()
+                .contains("ALREADY_EXISTS")
+                || e.to_string()
+                    .to_ascii_lowercase()
+                    .contains("already exists") =>
+        {
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 pub async fn delete_topic(

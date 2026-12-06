@@ -44,7 +44,7 @@ pub async fn my_handler(
 
 All env vars use the **`ORCH_`** prefix (`ORCH_HOST`, `ORCH_PORT`, `ORCH_API_TOKEN`, `ORCH_RQLITE_URL`, `ORCH_CONNECT_BASE_URL`, …).
 - Read via `std::env` in `AppConfig::from_env()` — **no dotenv** in the main binary.
-- Local overrides go in `.env_local` (repo root) or `docker/.env` for compose runs.
+- Local overrides go in `.env_local` (repo root) for cargo runs; compose runs use `docker/dev/env/dev.env` (settings) and `docker/dev/secrets/dev/` (secrets, exported by `bin/with-secrets.sh`). Production lives in the deployments repo (ADR 0023).
 - JDBC Type 4 catalog admin: `ORCH_JDBC_ADMIN_URL` / `ORCH_JDBC_ADMIN_TOKEN`.
 
 ## Auth

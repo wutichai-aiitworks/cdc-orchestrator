@@ -83,6 +83,8 @@ pub fn parse_qualified_tables(profile: &CdcProfile) -> Result<Vec<CapturedTable>
             ),
             _ => (schema.clone(), table.clone()),
         };
+        let (target_schema, target_table) =
+            fold_oracle_postgres_target(profile, &target_schema, &target_table);
         quote_ident(&schema)?;
         quote_ident(&table)?;
         quote_ident(&target_schema)?;
@@ -118,6 +120,34 @@ fn split_qualified(qualified: &str) -> Result<(String, String), AppError> {
         _ => Err(AppError::BadRequest(format!(
             "trigger capture table must be schema.table: {value}"
         ))),
+    }
+}
+
+/// Oracle sources use uppercase schema/table names; Postgres replicas use lowercase identifiers.
+/// Oracle → Postgres targets use folded-lowercase identifiers (copy, sink and status agree).
+pub(crate) fn fold_oracle_postgres_target(
+    profile: &CdcProfile,
+    target_schema: &str,
+    target_table: &str,
+) -> (String, String) {
+    let oracle_to_postgres = profile
+        .source
+        .source_type
+        .trim()
+        .eq_ignore_ascii_case("oracle")
+        && profile.target.as_ref().is_some_and(|t| {
+            matches!(
+                t.target_type.trim().to_ascii_lowercase().as_str(),
+                "postgres" | "postgresql"
+            )
+        });
+    if oracle_to_postgres {
+        (
+            target_schema.to_ascii_lowercase(),
+            target_table.to_ascii_lowercase(),
+        )
+    } else {
+        (target_schema.to_string(), target_table.to_string())
     }
 }
 
@@ -461,7 +491,12 @@ pub fn build_trigger_sink_config(
     // uppercase Oracle fields (OP, SOURCE_SCHEMA, …) onto the lowercase table.
     cfg.insert("schema.evolution".into(), "none".into());
     cfg.insert("quote.identifiers".into(), "true".into());
-    cfg.insert("table.name.format".into(), INBOX.into());
+    // Schema-qualified for the same reason as the replica sink (B-01): an unqualified
+    // `inbox` is looked up in every schema of the target.
+    cfg.insert(
+        "table.name.format".into(),
+        format!("{CAPTURE_SCHEMA}.{INBOX}"),
+    );
 
     // Preserve the trigger sink's existing DLQ behavior even when the profile uses
     // the backward-compatible fail_fast default.
@@ -519,7 +554,8 @@ pub async fn install_target_apply(profile: &CdcProfile) -> Result<(), AppError> 
         .await
         .map_err(|e| {
             AppError::BadRequest(format!(
-                "failed to install target apply (hyper_cdc.inbox + apply_inbox trigger): {e}"
+                "failed to install target apply (hyper_cdc.inbox + apply_inbox trigger): {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
             ))
         })?;
     Ok(())
@@ -534,6 +570,7 @@ pub async fn install_target_apply(profile: &CdcProfile) -> Result<(), AppError> 
 pub async fn snapshot_source_tables(
     profile: &CdcProfile,
     truncate_each: bool,
+    max_rows: Option<u64>,
 ) -> Result<Vec<(String, i64)>, AppError> {
     let target = profile.target.as_ref().ok_or_else(|| {
         AppError::BadRequest("pipeline has no target for a source-table snapshot".into())
@@ -561,6 +598,7 @@ pub async fn snapshot_source_tables(
             &table.target_table,
             TRIGGER_BATCH_MAX_ROWS as usize,
             truncate_each,
+            max_rows,
         )
         .await?;
         copied.push((
@@ -612,7 +650,12 @@ pub async fn prune_changelog_postgres(
     let deleted = client
         .execute(stmt.as_str(), &[&(older_than_hours as i32)])
         .await
-        .map_err(|e| AppError::BadRequest(format!("failed to prune changelog: {e}")))?;
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "failed to prune changelog: {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
+            ))
+        })?;
     Ok(deleted)
 }
 
@@ -656,7 +699,12 @@ pub async fn list_capture_triggers(
             &[&TRIGGER_NAME],
         )
         .await
-        .map_err(|e| AppError::BadRequest(format!("failed to list capture triggers: {e}")))?;
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "failed to list capture triggers: {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
+            ))
+        })?;
     Ok(rows
         .into_iter()
         .filter_map(|row| {
@@ -679,7 +727,12 @@ pub async fn change_log_present(client: &tokio_postgres::Client) -> Result<bool,
             &[&CAPTURE_SCHEMA, &CHANGE_LOG],
         )
         .await
-        .map_err(|e| AppError::BadRequest(format!("failed to check change_log: {e}")))?;
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "failed to check change_log: {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
+            ))
+        })?;
     Ok(row.try_get::<_, bool>(0).unwrap_or(false))
 }
 
@@ -701,7 +754,8 @@ pub async fn install_source_triggers(
         .await
         .map_err(|e| {
             AppError::BadRequest(format!(
-                "failed to create changelog triggers (need CREATE TRIGGER on each table): {e}"
+                "failed to create changelog triggers (need CREATE TRIGGER on each table): {}",
+                crate::connector_catalog::postgres_ddl_detail(&e)
             ))
         })?;
     let mut installed = Vec::new();
@@ -778,7 +832,7 @@ fn push_installed_rows(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::models::{
         DeliveryMode, FlowConfig, ProfilePattern, ProfileStatus, ScheduleConfig,
@@ -787,8 +841,10 @@ mod tests {
     use chrono::Utc;
     use uuid::Uuid;
 
-    fn profile() -> CdcProfile {
+    pub(crate) fn profile() -> CdcProfile {
         CdcProfile {
+            autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Pg Replica".into(),
             description: String::new(),
@@ -812,6 +868,9 @@ mod tests {
                 changelog_retention_hours: None,
                 timestamp_column: None,
                 incrementing_column: None,
+                upsert_key_columns: vec![],
+                table_poll: vec![],
+                start_position: Default::default(),
             },
             target: Some(TargetConfig {
                 name: "replica".into(),
@@ -843,8 +902,10 @@ mod tests {
             history: vec![],
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            tags: vec![],
             connector_name: None,
             sink_connector_name: None,
+            latency_probe: Default::default(),
         }
     }
 
@@ -989,6 +1050,7 @@ mod tests {
         assert!(!src.contains_key("errors.tolerance"));
 
         let sink = build_trigger_sink_config(&profile(), "http://cdc-message:8081").unwrap();
+        assert_eq!(sink.get("table.name.format").unwrap(), "hyper_cdc.inbox");
         assert_eq!(sink.get("errors.tolerance").unwrap(), "all");
         assert_eq!(
             sink.get("errors.deadletterqueue.topic.name").unwrap(),

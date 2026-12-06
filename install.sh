@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
-# Thin wrapper — the installer lives in docker/install.sh.
+# First run of the local dev stack: create missing secrets (imports a legacy docker/.env once),
+# then build and roll out. Same as:  docker/dev/secrets.sh && docker/dev/deploy.sh
 set -euo pipefail
-exec "$(cd "$(dirname "$0")" && pwd)/docker/install.sh" "$@"
+DEV="$(cd "$(dirname "$0")" && pwd)/docker/dev"
+"$DEV/secrets.sh"
+exec "$DEV/deploy.sh" "$@"

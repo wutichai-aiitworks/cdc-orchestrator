@@ -10,7 +10,7 @@ use tokio::net::TcpStream;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use crate::audit::log_action;
+use crate::audit::{detail_json, emit, log_action, new_event, profile_snapshot};
 use crate::command::run_docker;
 use crate::connector_catalog;
 use crate::connector_meta::{self, ConnectorKind};
@@ -1261,6 +1261,7 @@ pub async fn list_profiles(
 ) -> Result<Json<ProfilesResponse>, AppError> {
     let mut profiles = state.profiles.list().await?;
     for p in &mut profiles {
+        crate::incremental_cdc::hydrate_upsert_keys_from_mappings(p);
         p.redact_secrets();
     }
     Ok(Json(ProfilesResponse {
@@ -1278,6 +1279,7 @@ pub async fn get_profile(
         .get(id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    crate::incremental_cdc::hydrate_upsert_keys_from_mappings(&mut profile);
     profile.redact_secrets();
     Ok(Json(ProfileResponse {
         profile,
@@ -1285,49 +1287,144 @@ pub async fn get_profile(
     }))
 }
 
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct DeleteProfileQuery {
+    /// Keep the pipeline's PostgreSQL replication slot (it keeps WAL until someone drops it).
+    #[serde(default)]
+    pub keep_slot: bool,
+}
+
+/// Deletes a pipeline completely (B-02): every Kafka Connect connector, then — for log-based
+/// PostgreSQL capture — its replication slot, unless `keep_slot=true`. If the slot cannot be
+/// dropped the pipeline is NOT deleted (409 with the reason and the SQL), so a slot is never
+/// orphaned silently. Responds with what was removed.
 pub async fn delete_profile(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
+    Query(q): Query<DeleteProfileQuery>,
     headers: HeaderMap,
-) -> Result<StatusCode, AppError> {
+) -> Result<Json<serde_json::Value>, AppError> {
+    let _guard = ProfileActionGuard::acquire(&state.profile_action_locks, id, "delete")?;
     let mut profile = state
         .profiles
         .get(id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let actor = actor_from_headers(&headers);
 
-    if profile.connector_name.is_some() || profile.sink_connector_name.is_some() {
-        let _ = reconcile::apply_profile_action(&state, &mut profile, "stop").await;
-    }
+    // 1. Connectors: always deleted (a paused connector keeps its slot busy and is an orphan).
+    let connectors = reconcile::reconcile_teardown(&state, &profile).await?;
+
+    // 2. Replication slot.
+    // Debezium creates the slot on the first start: a pipeline that never ran has none, so a
+    // draft with a wrong or unreachable host can still be deleted.
+    let never_started = profile.connector_name.is_none()
+        && matches!(
+            profile.status,
+            ProfileStatus::Draft | ProfileStatus::Validated
+        );
+    let slot = if !crate::replication_slot::applies(&profile) {
+        json!({ "result": "not_applicable" })
+    } else if never_started {
+        json!({ "slot_name": reconcile::postgres_slot_name(&profile), "result": "never_started" })
+    } else if q.keep_slot {
+        let slot_name = reconcile::postgres_slot_name(&profile);
+        json!({
+            "slot_name": slot_name,
+            "result": "kept",
+            "warning": format!(
+                "The replication slot keeps WAL on the source until it is dropped: SELECT pg_drop_replication_slot('{slot_name}');"
+            ),
+        })
+    } else {
+        match crate::replication_slot::drop_slot(&profile, Duration::from_secs(20)).await {
+            Ok(v) => v,
+            Err(e) => {
+                // Connectors are gone; keep the pipeline (stopped) so the slot is not orphaned.
+                profile.status = ProfileStatus::Stopped;
+                profile.last_error = Some(e.to_string_message());
+                profile.updated_at = Utc::now();
+                let _ = state.profiles.upsert(&profile).await;
+                let event = new_event(
+                    &actor,
+                    "profile.delete",
+                    "failure",
+                    &detail_json(
+                        json!({ "profile_name": profile.name, "connectors_deleted": connectors, "error": e.to_string_message() }),
+                    ),
+                    Some(id),
+                    Some(profile.name.as_str()),
+                );
+                emit(&state, event).await;
+                return Err(e);
+            }
+        }
+    };
 
     let name = profile.name.clone();
     state.profiles.delete(id).await?;
-    let actor = actor_from_headers(&headers);
-    log_action(
+    state.db_versions.delete(id).await;
+    let report = json!({
+        "status": true,
+        "id": id,
+        "connectors_deleted": connectors,
+        "slot": slot,
+    });
+    let event = new_event(
         &actor,
         "profile.delete",
         "success",
-        &format!("profile={name}"),
+        &detail_json(
+            json!({ "profile_name": name, "profile_id": id.to_string(), "connectors_deleted": report["connectors_deleted"], "slot": report["slot"] }),
+        ),
+        Some(id),
+        Some(name.as_str()),
     );
-    Ok(StatusCode::NO_CONTENT)
+    emit(&state, event).await;
+    Ok(Json(report))
+}
+
+/// `GET /cdc/profiles/{id}/slot`: the replication slot that deleting this pipeline would drop
+/// (exists, active, WAL it holds). Read-only.
+pub async fn profile_slot(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let profile = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    Ok(Json(crate::replication_slot::describe(&profile).await))
 }
 
 pub async fn create_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Json(payload): Json<ProfileUpsertRequest>,
+    Json(mut payload): Json<ProfileUpsertRequest>,
 ) -> Result<Json<ProfileResponse>, AppError> {
+    route_source_ssh(&state, &mut payload.source).await?;
+    if let Some(t) = payload.target.as_mut() {
+        route_target_ssh(&state, t).await?;
+    }
     validate_profile_payload(&payload, false)?;
     reject_dual_source_capture(&state, None, &payload).await?;
     let mut profile = build_profile(None, payload)?;
+    crate::incremental_cdc::hydrate_upsert_keys_from_mappings(&mut profile);
     state.profiles.upsert(&profile).await?;
+    crate::db_versions::refresh_soon(&state, &profile);
     let actor = actor_from_headers(&headers);
-    log_action(
+    let pid = profile.id;
+    let pname = profile.name.clone();
+    let event = new_event(
         &actor,
         "profile.create",
         "success",
-        &format!("profile={}", profile.name),
+        &detail_json(json!({ "profile": profile_snapshot(&profile) })),
+        Some(pid),
+        Some(pname.as_str()),
     );
+    emit(&state, event).await;
     profile.redact_secrets();
 
     Ok(Json(ProfileResponse {
@@ -1387,6 +1484,7 @@ pub async fn create_profile_from_case(
     let request = ProfileUpsertRequest {
         name: payload.name,
         description: None,
+        tags: None,
         pattern: Some(pattern),
         stream_platform,
         transform_strategy: Some(transform_strategy),
@@ -1404,6 +1502,7 @@ pub async fn create_profile_from_case(
                 full_refresh_minutes: None,
             },
         },
+        autostart: None,
     };
     validate_profile_payload(&request, true)?;
     reject_dual_source_capture(&state, None, &request).await?;
@@ -1428,8 +1527,12 @@ pub async fn update_profile(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
     headers: HeaderMap,
-    Json(payload): Json<ProfileUpsertRequest>,
+    Json(mut payload): Json<ProfileUpsertRequest>,
 ) -> Result<Json<ProfileResponse>, AppError> {
+    route_source_ssh(&state, &mut payload.source).await?;
+    if let Some(t) = payload.target.as_mut() {
+        route_target_ssh(&state, t).await?;
+    }
     validate_profile_payload(&payload, false)?;
     reject_dual_source_capture(&state, Some(id), &payload).await?;
     let mut profile = state
@@ -1445,6 +1548,9 @@ pub async fn update_profile(
     };
     if let Some(description) = payload.description {
         profile.description = description.trim().to_string();
+    }
+    if let Some(tags) = payload.tags.as_deref() {
+        profile.tags = crate::models::normalize_tags(tags).map_err(AppError::BadRequest)?;
     }
     profile.pattern = payload
         .pattern
@@ -1463,6 +1569,7 @@ pub async fn update_profile(
     let old_lake_conn = profile.lake.as_ref().map(|l| l.connection.clone());
     let mut new_source = payload.source;
     preserve_secret_fields(&mut new_source.connection, &old_source_conn);
+    merge_incremental_source_fields(&profile.source, &mut new_source);
     profile.source = new_source;
 
     profile.target = merge_profile_target(&profile.name, payload.target, old_target_conn.as_ref());
@@ -1471,8 +1578,12 @@ pub async fn update_profile(
     if let Some(policy) = payload.sink_error_policy {
         profile.sink_error_policy = policy;
     }
+    if let Some(autostart) = payload.autostart {
+        profile.autostart = autostart;
+    }
 
     profile.flow = payload.flow;
+    crate::incremental_cdc::hydrate_upsert_keys_from_mappings(&mut profile);
     profile.updated_at = Utc::now();
     profile.push_history(HistoryItem {
         timestamp: Utc::now(),
@@ -1487,13 +1598,17 @@ pub async fn update_profile(
         profile.status = ProfileStatus::Draft;
     }
     state.profiles.upsert(&profile).await?;
+    crate::db_versions::refresh_soon(&state, &profile);
     let actor = actor_from_headers(&headers);
-    log_action(
+    let event = new_event(
         &actor,
         "profile.update",
         "success",
-        &format!("profile={}", profile.name),
+        &detail_json(json!({ "profile": profile_snapshot(&profile) })),
+        Some(profile.id),
+        Some(profile.name.as_str()),
     );
+    emit(&state, event).await;
     profile.redact_secrets();
 
     Ok(Json(ProfileResponse {
@@ -1518,40 +1633,99 @@ pub async fn set_profile_enabled(
         validate_profile_payload(&upsert_from_profile(&profile), true)?;
     }
 
-    profile.enabled = payload.enabled;
+    let effect = enable_effect(&profile, payload.enabled);
+    // Lifecycle actions refuse a disabled profile, so Enable flips the flag before Resume and
+    // Disable flips it only after Pause succeeded. (Disable used to flip it first, so pausing a
+    // running pipeline always failed with "profile is disabled".)
+    if payload.enabled {
+        profile.enabled = true;
+    }
     profile.updated_at = Utc::now();
     profile.push_history(HistoryItem {
         timestamp: Utc::now(),
         level: "info".to_string(),
         event: "profile_enable_changed".to_string(),
-        detail: format!("Profile enabled set to {}", payload.enabled),
-    });
-
-    if payload.enabled {
-        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "start").await {
-            if profile.status != ProfileStatus::Draft {
-                profile.status = ProfileStatus::Failed;
+        detail: format!(
+            "Profile enabled set to {}{}",
+            payload.enabled,
+            match effect {
+                EnableEffect::Resume => "; resuming the pipeline Disable paused",
+                EnableEffect::Pause => "; pausing the running pipeline",
+                EnableEffect::None => "",
             }
-            profile.last_error = Some(e.to_string_message());
-            state.profiles.upsert(&profile).await?;
-            return Err(e);
-        }
-    } else if profile.status == ProfileStatus::Running {
-        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "pause").await {
-            profile.last_error = Some(e.to_string_message());
-            state.profiles.upsert(&profile).await?;
-            return Err(e);
-        }
+        ),
+    });
+    if payload.enabled {
+        // One-shot: whatever happens below, a later Enable must not resume again.
+        profile.resume_on_enable = false;
     }
 
-    state.profiles.upsert(&profile).await?;
     let actor = actor_from_headers(&headers);
-    log_action(
+    if effect == EnableEffect::Resume {
+        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "resume").await {
+            profile.status = ProfileStatus::Failed;
+            profile.last_error = Some(e.to_string_message());
+            state.profiles.upsert(&profile).await?;
+            emit(
+                &state,
+                new_event(
+                    &actor,
+                    "profile.enable",
+                    "failure",
+                    &detail_json(json!({
+                        "error": e.to_string_message(),
+                        "enabled": true,
+                        "profile": profile_snapshot(&profile),
+                    })),
+                    Some(profile.id),
+                    Some(profile.name.as_str()),
+                ),
+            )
+            .await;
+            return Err(e);
+        }
+    } else if effect == EnableEffect::Pause {
+        if let Err(e) = reconcile::apply_profile_action(&state, &mut profile, "pause").await {
+            // Still running, so it stays enabled; only the error is recorded.
+            profile.last_error = Some(e.to_string_message());
+            state.profiles.upsert(&profile).await?;
+            emit(
+                &state,
+                new_event(
+                    &actor,
+                    "profile.enable",
+                    "failure",
+                    &detail_json(json!({
+                        "error": e.to_string_message(),
+                        "enabled": false,
+                        "profile": profile_snapshot(&profile),
+                    })),
+                    Some(profile.id),
+                    Some(profile.name.as_str()),
+                ),
+            )
+            .await;
+            return Err(e);
+        }
+        // Disable paused it, so Enable may bring it back; a user Pause never sets this.
+        profile.resume_on_enable = true;
+    }
+    profile.enabled = payload.enabled;
+
+    state.profiles.upsert(&profile).await?;
+    let event = new_event(
         &actor,
         "profile.enable",
         "success",
-        &format!("profile={} enabled={}", profile.name, payload.enabled),
+        &detail_json(json!({
+            "enabled": payload.enabled,
+            "effect": effect.as_str(),
+            "profile": profile_snapshot(&profile),
+        })),
+        Some(profile.id),
+        Some(profile.name.as_str()),
     );
+    emit(&state, event).await;
     profile.redact_secrets();
 
     Ok(Json(ProfileResponse {
@@ -1560,11 +1734,245 @@ pub async fn set_profile_enabled(
     }))
 }
 
+/// What `POST /profiles/:id/enable` does to the pipeline itself (B-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnableEffect {
+    /// Only the flag changes.
+    None,
+    /// Disable on a running pipeline pauses it.
+    Pause,
+    /// Enable resumes a pipeline that Disable paused, and nothing else.
+    Resume,
+}
+
+impl EnableEffect {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pause => "paused",
+            Self::Resume => "resumed",
+        }
+    }
+}
+
+/// Enable is permission to run, not a Start: it never launches a Draft, Validated, Stopped
+/// or Failed pipeline, and never resumes one the user paused. It only undoes its own Disable.
+/// `autostart` is unrelated: it governs restarting after an orchestrator boot.
+pub(crate) fn enable_effect(profile: &crate::models::CdcProfile, enabled: bool) -> EnableEffect {
+    if enabled {
+        if profile.resume_on_enable && profile.status == ProfileStatus::Paused {
+            EnableEffect::Resume
+        } else {
+            EnableEffect::None
+        }
+    } else if profile.status == ProfileStatus::Running {
+        EnableEffect::Pause
+    } else {
+        EnableEffect::None
+    }
+}
+
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct ProfileActionParams {
     /// Only honoured by `resync`: empty the target tables before replaying.
     #[serde(default)]
     pub clear_target: bool,
+    /// Trigger/incremental test load: cap rows copied per table on `resync`, or on `start`/`restart`
+    /// after connectors come up (test initial sync).
+    #[serde(default)]
+    pub row_limit: Option<u64>,
+}
+
+const RESYNC_ROW_LIMIT_MAX: u64 = 100_000;
+
+fn validate_resync_params(params: &ProfileActionParams) -> Result<(), AppError> {
+    if let Some(limit) = params.row_limit {
+        if limit == 0 || limit > RESYNC_ROW_LIMIT_MAX {
+            return Err(AppError::BadRequest(format!(
+                "row_limit must be between 1 and {RESYNC_ROW_LIMIT_MAX}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn profile_audit_action_name(action: &str, params: &ProfileActionParams) -> &'static str {
+    match action {
+        "start" if params.row_limit.is_some() => "profile.test_initial_sync",
+        "restart" if params.row_limit.is_some() => "profile.test_initial_sync",
+        "resync" => "profile.resync",
+        "start" => "profile.start",
+        "stop" => "profile.stop",
+        "pause" => "profile.pause",
+        "resume" => "profile.resume",
+        "restart" => "profile.restart",
+        _ => "profile.action",
+    }
+}
+
+fn profile_audit_detail(
+    profile: &crate::models::CdcProfile,
+    action: &str,
+    params: &ProfileActionParams,
+) -> String {
+    let history_tail = profile.history.last().map(|h| {
+        json!({
+            "event": h.event,
+            "level": h.level,
+            "detail": h.detail,
+            "timestamp": h.timestamp.to_rfc3339(),
+        })
+    });
+    detail_json(json!({
+        "requested_action": action,
+        "params": {
+            "clear_target": params.clear_target,
+            "row_limit": params.row_limit,
+        },
+        "profile": profile_snapshot(profile),
+        "history_tail": history_tail,
+    }))
+}
+
+/// Pipelines with a lifecycle action in flight (this instance only; actions are seconds).
+pub type ProfileActionLocks = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<Uuid>>>;
+
+/// Holds a pipeline's action slot until dropped.
+///
+/// Lifecycle actions are read-modify-write on the profile: load, talk to Connect for a
+/// few seconds, save. Two overlapping Starts (a double click, a retry on a slow Oracle
+/// column lookup) both created the connectors; the loser got Connect's 409 and wrote its
+/// stale copy of the profile back as `Failed` with no connector names, hiding a pipeline
+/// that was in fact running. One action at a time per pipeline keeps the write honest.
+pub struct ProfileActionGuard {
+    locks: ProfileActionLocks,
+    id: Uuid,
+}
+
+impl ProfileActionGuard {
+    pub fn acquire(locks: &ProfileActionLocks, id: Uuid, action: &str) -> Result<Self, AppError> {
+        let mut held = locks.lock().unwrap_or_else(|e| e.into_inner());
+        if !held.insert(id) {
+            return Err(AppError::Conflict(format!(
+                "another action is already running on this pipeline; wait for it to finish, then retry '{action}'"
+            )));
+        }
+        Ok(Self {
+            locks: locks.clone(),
+            id,
+        })
+    }
+}
+
+impl Drop for ProfileActionGuard {
+    fn drop(&mut self) {
+        self.locks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RepositionRequest {
+    pub start_position: crate::models::StartPosition,
+    /// Empty the target tables before the source resumes.
+    #[serde(default)]
+    pub clear_target: bool,
+}
+
+/// `POST /cdc/profiles/{id}/reposition` — move a running log-based pipeline to another
+/// source position (latest, earliest retained, or a custom LSN / binlog / SCN).
+pub async fn profile_reposition(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(body): Json<RepositionRequest>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let _slot = ProfileActionGuard::acquire(&state.profile_action_locks, id, "reposition")?;
+    let mut profile = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let actor = actor_from_headers(&headers);
+    let requested = serde_json::to_value(&body.start_position).unwrap_or_default();
+    let outcome = reconcile::reconcile_reposition(
+        &state,
+        &mut profile,
+        body.start_position.clone(),
+        body.clear_target,
+    )
+    .await;
+    let position = match outcome {
+        Ok(pos) => pos,
+        Err(e) => {
+            // Validation errors return before anything is halted; only mark the
+            // pipeline failed when Connect was already touched.
+            if !matches!(e, AppError::BadRequest(_)) && profile.status != ProfileStatus::Draft {
+                profile.status = ProfileStatus::Failed;
+                profile.last_error = Some(e.to_string_message());
+                let _ = state.profiles.upsert(&profile).await;
+            }
+            let event = new_event(
+                &actor,
+                "profile.reposition",
+                "failure",
+                &detail_json(json!({
+                    "error": e.to_string_message(),
+                    "start_position": requested,
+                    "clear_target": body.clear_target,
+                    "profile": profile_snapshot(&profile),
+                })),
+                Some(profile.id),
+                Some(profile.name.as_str()),
+            );
+            emit(&state, event).await;
+            return Err(e);
+        }
+    };
+    state.profiles.upsert(&profile).await?;
+    let event = new_event(
+        &actor,
+        "profile.reposition",
+        "success",
+        &detail_json(json!({
+            "start_position": requested,
+            "resolved_position": position,
+            "clear_target": body.clear_target,
+            "profile": profile_snapshot(&profile),
+        })),
+        Some(profile.id),
+        Some(profile.name.as_str()),
+    );
+    emit(&state, event).await;
+    profile.redact_secrets();
+    Ok(Json(json!({
+        "profile": profile,
+        "position": position,
+        "timestamp": Utc::now(),
+    })))
+}
+
+/// `GET /cdc/profiles/{id}/position` — the configured start position and the position
+/// the source connector last committed (copyable into a custom start position).
+pub async fn profile_position(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let profile = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let committed = reconcile::committed_position(&state, &profile).await?;
+    Ok(Json(json!({
+        "profile_id": profile.id,
+        "connector": reconcile::connector_name_for(&profile),
+        "start_position": profile.source.start_position,
+        "committed": committed,
+        "timestamp": Utc::now(),
+    })))
 }
 
 pub async fn profile_action(
@@ -1573,6 +1981,7 @@ pub async fn profile_action(
     Query(params): Query<ProfileActionParams>,
     headers: HeaderMap,
 ) -> Result<Json<ProfileResponse>, AppError> {
+    let _slot = ProfileActionGuard::acquire(&state.profile_action_locks, id, &action)?;
     let mut profile = state
         .profiles
         .get(id)
@@ -1583,29 +1992,65 @@ pub async fn profile_action(
         validate_profile_payload(&upsert_from_profile(&profile), true)?;
     }
 
+    let audit_action = profile_audit_action_name(&action, &params);
+
     let outcome = if action == "resync" {
-        reconcile::reconcile_resync(&state, &mut profile, params.clear_target).await
+        validate_resync_params(&params)?;
+        reconcile::reconcile_resync(&state, &mut profile, params.clear_target, params.row_limit)
+            .await
+    } else if (action == "start" || action == "restart") && params.row_limit.is_some() {
+        validate_resync_params(&params)?;
+        reconcile::reconcile_start_with_test_sync(
+            &state,
+            &mut profile,
+            &action,
+            params.clear_target,
+            params.row_limit,
+        )
+        .await
     } else {
         reconcile::apply_profile_action(&state, &mut profile, &action).await
     };
 
+    let actor = actor_from_headers(&headers);
     if let Err(e) = outcome {
         if profile.status != ProfileStatus::Draft {
             profile.status = ProfileStatus::Failed;
         }
         profile.last_error = Some(e.to_string_message());
         let _ = state.profiles.upsert(&profile).await;
+        let fail_detail = detail_json(json!({
+            "error": e.to_string_message(),
+            "requested_action": action,
+            "params": {
+                "clear_target": params.clear_target,
+                "row_limit": params.row_limit,
+            },
+            "profile": profile_snapshot(&profile),
+        }));
+        let event = new_event(
+            &actor,
+            audit_action,
+            "failure",
+            &fail_detail,
+            Some(profile.id),
+            Some(profile.name.as_str()),
+        );
+        emit(&state, event).await;
         return Err(e);
     }
 
     state.profiles.upsert(&profile).await?;
-    let actor = actor_from_headers(&headers);
-    log_action(
+    let audit_detail = profile_audit_detail(&profile, &action, &params);
+    let event = new_event(
         &actor,
-        &format!("profile.{action}"),
+        audit_action,
         "success",
-        &format!("profile={}", profile.name),
+        &audit_detail,
+        Some(profile.id),
+        Some(profile.name.as_str()),
     );
+    emit(&state, event).await;
     profile.redact_secrets();
 
     Ok(Json(ProfileResponse {
@@ -1614,16 +2059,425 @@ pub async fn profile_action(
     }))
 }
 
+/// `POST /cdc/profiles/{id}/initial-load` — start a background streaming load of every
+/// row of the selected source tables into the target (see `initial_load`).
+pub async fn start_initial_load(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    body: Option<Json<crate::initial_load::InitialLoadRequest>>,
+) -> Result<(StatusCode, Json<crate::initial_load::InitialLoadStatus>), AppError> {
+    let request = body.map(|Json(b)| b).unwrap_or_default();
+    let profile = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let actor = actor_from_headers(&headers);
+    let started = crate::initial_load::start(&state, &profile, &request, &actor).await;
+    let (outcome, detail) = match &started {
+        Ok(status) => (
+            "success",
+            json!({
+                "clear_target": request.clear_target,
+                "tables": status.tables.iter().map(|t| t.source.clone()).collect::<Vec<_>>(),
+            }),
+        ),
+        Err(e) => (
+            "failure",
+            json!({ "error": e.to_string_message(), "clear_target": request.clear_target }),
+        ),
+    };
+    let event = new_event(
+        &actor,
+        "profile.initial_load_start",
+        outcome,
+        &detail_json(detail),
+        Some(profile.id),
+        Some(profile.name.as_str()),
+    );
+    emit(&state, event).await;
+    Ok((StatusCode::ACCEPTED, Json(started?)))
+}
+
+/// `POST /cdc/profiles/{id}/split` — move some tables into a new Draft pipeline with the
+/// same source and target (see `split`). Nothing is started or restarted here.
+/// `POST /cdc/profiles/{id}/duplicate` — full copy of a pipeline as a new Draft under a
+/// new name. The original is untouched. Audit: `profile.duplicate` on both pipelines.
+pub async fn duplicate_profile(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(request): Json<crate::split::DuplicateRequest>,
+) -> Result<(StatusCode, Json<crate::split::DuplicateResponse>), AppError> {
+    let original = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let others: Vec<crate::models::CdcProfile> = state
+        .profiles
+        .list()
+        .await?
+        .into_iter()
+        .filter(|p| p.id != id)
+        .collect();
+    let actor = actor_from_headers(&headers);
+    let mut created = match crate::split::plan_duplicate(&original, &others, &request) {
+        Ok(v) => v,
+        Err(e) => {
+            let event = new_event(
+                &actor,
+                "profile.duplicate",
+                "failure",
+                &detail_json(json!({ "error": e.to_string_message(), "name": request.name })),
+                Some(original.id),
+                Some(original.name.as_str()),
+            );
+            emit(&state, event).await;
+            return Err(e);
+        }
+    };
+    state.profiles.upsert(&created).await?;
+    for (pid, pname, detail) in [
+        (
+            original.id,
+            original.name.clone(),
+            json!({ "role": "original", "new_pipeline": created.name, "new_pipeline_id": created.id }),
+        ),
+        (
+            created.id,
+            created.name.clone(),
+            json!({ "role": "created", "duplicated_from": original.name, "duplicated_from_id": original.id, "tables": created.source.tables }),
+        ),
+    ] {
+        let event = new_event(
+            &actor,
+            "profile.duplicate",
+            "success",
+            &detail_json(detail),
+            Some(pid),
+            Some(pname.as_str()),
+        );
+        emit(&state, event).await;
+    }
+    created.redact_secrets();
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::split::DuplicateResponse { created }),
+    ))
+}
+
+pub async fn split_profile(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(request): Json<crate::split::SplitRequest>,
+) -> Result<(StatusCode, Json<crate::split::SplitResponse>), AppError> {
+    let original = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let others: Vec<crate::models::CdcProfile> = state
+        .profiles
+        .list()
+        .await?
+        .into_iter()
+        .filter(|p| p.id != id)
+        .collect();
+    let actor = actor_from_headers(&headers);
+    let planned = crate::split::plan_split(&original, &others, &request);
+    let (mut created, mut trimmed, moved) = match planned {
+        Ok(v) => v,
+        Err(e) => {
+            let event = new_event(
+                &actor,
+                "profile.split",
+                "failure",
+                &detail_json(
+                    json!({ "error": e.to_string_message(), "tables": request.tables, "name": request.name }),
+                ),
+                Some(original.id),
+                Some(original.name.as_str()),
+            );
+            emit(&state, event).await;
+            return Err(e);
+        }
+    };
+    // New pipeline first: if saving the original then fails, nothing was taken away.
+    state.profiles.upsert(&created).await?;
+    state.profiles.upsert(&trimmed).await?;
+    let restart_required = matches!(
+        trimmed.status,
+        ProfileStatus::Running | ProfileStatus::Paused
+    );
+    for (pid, pname, extra) in [
+        (
+            trimmed.id,
+            trimmed.name.clone(),
+            json!({ "role": "original", "new_pipeline": created.name, "new_pipeline_id": created.id }),
+        ),
+        (
+            created.id,
+            created.name.clone(),
+            json!({ "role": "created", "split_from": trimmed.name, "split_from_id": trimmed.id }),
+        ),
+    ] {
+        let mut detail = json!({ "tables": moved, "original_restart_required": restart_required });
+        if let (Some(d), Some(e)) = (detail.as_object_mut(), extra.as_object()) {
+            d.extend(e.clone());
+        }
+        let event = new_event(
+            &actor,
+            "profile.split",
+            "success",
+            &detail_json(detail),
+            Some(pid),
+            Some(pname.as_str()),
+        );
+        emit(&state, event).await;
+    }
+    created.redact_secrets();
+    trimmed.redact_secrets();
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::split::SplitResponse {
+            original: trimmed,
+            created,
+            moved_tables: moved,
+            original_restart_required: restart_required,
+        }),
+    ))
+}
+
+// ── Record diff (source vs target by key) ─────────────────────────────────────
+
+/// `POST /cdc/profiles/{id}/record-diff` — queue a background diff of one table.
+pub async fn start_record_diff(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+    Json(request): Json<crate::record_diff::RecordDiffRequest>,
+) -> Result<(StatusCode, Json<crate::record_diff::DiffJobStatus>), AppError> {
+    let profile = state
+        .profiles
+        .get(id)
+        .await?
+        .ok_or_else(|| AppError::NotFound(format!("profile not found: {id}")))?;
+    let actor = actor_from_headers(&headers);
+    let table = request.table.clone();
+    let started = crate::record_diff::start(&state, &profile, request, &actor).await;
+    let (outcome, detail) = match &started {
+        Ok(job) => ("success", json!({ "job_id": job.id, "table": job.table })),
+        Err(e) => (
+            "failure",
+            json!({ "table": table, "error": e.to_string_message() }),
+        ),
+    };
+    let event = new_event(
+        &actor,
+        "profile.record_diff_start",
+        outcome,
+        &detail_json(detail),
+        Some(profile.id),
+        Some(profile.name.as_str()),
+    );
+    emit(&state, event).await;
+    Ok((StatusCode::ACCEPTED, Json(started?)))
+}
+
+/// `GET /cdc/profiles/{id}/record-diff` — this pipeline's diff jobs, newest first.
+pub async fn list_record_diffs(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Json<Vec<crate::record_diff::DiffJobStatus>> {
+    Json(crate::record_diff::list(&state, id).await)
+}
+
+/// `GET /cdc/profiles/{id}/record-diff/{job_id}` — status, plan and counts.
+pub async fn get_record_diff(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(Uuid, Uuid)>,
+) -> Result<Json<crate::record_diff::DiffJobStatus>, AppError> {
+    crate::record_diff::get(&state, id, job_id)
+        .await
+        .map(Json)
+        .ok_or_else(|| AppError::NotFound("record diff not found".into()))
+}
+
+/// `POST /cdc/profiles/{id}/record-diff/{job_id}/cancel` — stop a queued/running diff.
+pub async fn cancel_record_diff(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Json<crate::record_diff::DiffJobStatus>, AppError> {
+    let status = crate::record_diff::cancel(&state, id, job_id)
+        .await
+        .ok_or_else(|| AppError::NotFound("record diff not found".into()))?;
+    let event = new_event(
+        &actor_from_headers(&headers),
+        "profile.record_diff_cancel",
+        "success",
+        &detail_json(json!({ "job_id": job_id, "table": status.table })),
+        Some(id),
+        Some(status.profile_name.as_str()),
+    );
+    emit(&state, event).await;
+    Ok(Json(status))
+}
+
+/// `DELETE /cdc/profiles/{id}/record-diff/{job_id}` — remove a finished diff and its files.
+pub async fn delete_record_diff(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, AppError> {
+    crate::record_diff::delete(&state, id, job_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct RecordDiffRowsQuery {
+    kind: String,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Download only: `ndjson` (default) or `csv`.
+    #[serde(default)]
+    format: Option<String>,
+}
+
+fn record_diff_kind(raw: &str) -> Result<crate::record_diff::DiffKind, AppError> {
+    crate::record_diff::DiffKind::parse(raw).ok_or_else(|| {
+        AppError::BadRequest("kind must be source_only, target_only or mismatched".into())
+    })
+}
+
+/// `GET /cdc/profiles/{id}/record-diff/{job_id}/rows?kind=&offset=&limit=` — one page.
+pub async fn record_diff_rows(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(Uuid, Uuid)>,
+    Query(q): Query<RecordDiffRowsQuery>,
+) -> Result<Json<crate::record_diff::DiffRowsPage>, AppError> {
+    let kind = record_diff_kind(&q.kind)?;
+    let page =
+        crate::record_diff::rows_page(&state, id, job_id, kind, q.offset, q.limit.unwrap_or(50))
+            .await?;
+    Ok(Json(page))
+}
+
+/// `GET /cdc/profiles/{id}/record-diff/{job_id}/download?kind=&format=ndjson|csv` —
+/// every row of one result kind, streamed from disk.
+pub async fn download_record_diff(
+    State(state): State<AppState>,
+    Path((id, job_id)): Path<(Uuid, Uuid)>,
+    Query(q): Query<RecordDiffRowsQuery>,
+) -> Result<axum::response::Response, AppError> {
+    use tokio::io::AsyncBufReadExt;
+    let kind = record_diff_kind(&q.kind)?;
+    let csv = q
+        .format
+        .as_deref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("csv"));
+    let (status, path) = crate::record_diff::result_file(&state, id, job_id, kind).await?;
+    let plan = status
+        .plan
+        .clone()
+        .ok_or_else(|| AppError::Internal("record diff has no plan".into()))?;
+    let file = tokio::fs::File::open(&path)
+        .await
+        .map_err(|e| AppError::NotFound(format!("result file: {e}")))?;
+    let table = status.table.replace(['.', ' ', '/', '"'], "_");
+    let filename = format!(
+        "record-diff_{table}_{}.{}",
+        kind.label(),
+        if csv { "csv" } else { "ndjson" }
+    );
+    let body = async_stream::stream! {
+        if csv {
+            yield Ok::<_, std::io::Error>(bytes::Bytes::from(crate::record_diff::csv_header(&plan, kind)));
+        }
+        let mut lines = tokio::io::BufReader::new(file).lines();
+        loop {
+            match lines.next_line().await {
+                Ok(Some(line)) => {
+                    let out = if csv {
+                        crate::record_diff::csv_line(&plan, kind, &line).unwrap_or_default()
+                    } else {
+                        format!("{line}\n")
+                    };
+                    yield Ok(bytes::Bytes::from(out));
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    yield Err(e);
+                    break;
+                }
+            }
+        }
+    };
+    axum::response::Response::builder()
+        .header(
+            "content-type",
+            if csv {
+                "text/csv; charset=utf-8"
+            } else {
+                "application/x-ndjson"
+            },
+        )
+        .header(
+            "content-disposition",
+            format!("attachment; filename=\"{filename}\""),
+        )
+        .body(axum::body::Body::from_stream(body))
+        .map_err(|e| AppError::Internal(format!("record diff download: {e}")))
+}
+
+/// `GET /cdc/profiles/{id}/initial-load` — progress of the latest load on this instance.
+pub async fn get_initial_load(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::initial_load::InitialLoadStatus>, AppError> {
+    crate::initial_load::status(&state, id)
+        .await
+        .map(Json)
+        .ok_or_else(|| AppError::NotFound("no initial load has run for this pipeline".into()))
+}
+
+/// `DELETE /cdc/profiles/{id}/initial-load` — cancel a running load between batches.
+pub async fn cancel_initial_load(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    headers: HeaderMap,
+) -> Result<Json<crate::initial_load::InitialLoadStatus>, AppError> {
+    let status = crate::initial_load::cancel(&state, id)
+        .await
+        .ok_or_else(|| AppError::NotFound("no initial load has run for this pipeline".into()))?;
+    let event = new_event(
+        &actor_from_headers(&headers),
+        "profile.initial_load_cancel",
+        "success",
+        &detail_json(json!({ "state": status.state, "rows_copied": status.rows_copied })),
+        Some(id),
+        None,
+    );
+    emit(&state, event).await;
+    Ok(Json(status))
+}
+
 pub async fn validate_source(
     State(state): State<AppState>,
     Json(mut req): Json<crate::models::SourceCatalogRequest>,
-) -> Result<Json<ValidationResponse>, AppError> {
+) -> Result<Json<crate::models::ConnectionCheckResponse>, AppError> {
+    route_source_ssh(&state, &mut req.source).await?;
     // Restore stored credentials when the caller omits the password (saved profile).
     if let Some(pid) = req.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
             preserve_secret_fields(&mut req.source.connection, &profile.source.connection);
         }
     }
+    let req_profile_id = req.profile_id;
     let payload = req.source;
     if payload.source_type.trim().is_empty() {
         return Err(AppError::BadRequest("source_type is required".to_string()));
@@ -1647,8 +2501,20 @@ pub async fn validate_source(
         .map(|s| s.as_str())
         .unwrap_or("");
 
-    let message = if crate::clients::JdbcAdminClient::from_env().is_some() {
-        connector_catalog::test_connection(&payload.source_type, &payload.connection).await?
+    let mut server = None;
+    let message = if let Some(admin) = crate::clients::JdbcAdminClient::from_env() {
+        let (msg, info) = admin
+            .test_info(&payload.source_type, &payload.connection)
+            .await?;
+        // A saved pipeline's test also refreshes its stored version (no extra round trip).
+        if let (Some(pid), Some(i)) = (req_profile_id, info.as_ref()) {
+            state
+                .db_versions
+                .record(pid, crate::db_versions::Side::Source, Ok(i))
+                .await;
+        }
+        server = info;
+        msg
     } else {
         match payload.source_type.trim().to_ascii_lowercase().as_str() {
             "postgres" | "postgresql" => {
@@ -1671,11 +2537,56 @@ pub async fn validate_source(
         }
     };
 
-    Ok(Json(ValidationResponse {
+    Ok(Json(crate::models::ConnectionCheckResponse {
         valid: true,
         message,
+        server,
         timestamp: Utc::now(),
     }))
+}
+
+/// Live CDC readiness of a pipeline source (ADR 0019): read-only probes through jdbc-admin,
+/// judged by `source_readiness`. Missing privileges come back as `unknown`, not errors.
+pub async fn source_readiness(
+    State(state): State<AppState>,
+    Json(mut req): Json<crate::models::SourceCatalogRequest>,
+) -> Result<Json<crate::source_readiness::Report>, AppError> {
+    route_source_ssh(&state, &mut req.source).await?;
+    let mut slot = None;
+    if let Some(pid) = req.profile_id {
+        if let Ok(Some(profile)) = state.profiles.get(pid).await {
+            preserve_secret_fields(&mut req.source.connection, &profile.source.connection);
+            slot = Some(crate::reconcile::postgres_slot_name(&profile));
+        }
+    }
+    let source = req.source;
+    if !is_supported_database_type(&source.source_type) {
+        return Err(AppError::BadRequest(format!(
+            "unsupported source_type: {} (database connectors only)",
+            source.source_type
+        )));
+    }
+    validate_connection_fields(&source.connection, "source")?;
+    let admin = crate::clients::JdbcAdminClient::from_env().ok_or_else(|| {
+        AppError::BadRequest(
+            "the CDC readiness check needs cdc-jdbc-admin (ORCH_JDBC_ADMIN_URL)".into(),
+        )
+    })?;
+    let ctx = crate::source_readiness::ctx_from_source(&source, slot);
+    let Some(probes) = crate::source_readiness::probes(&ctx) else {
+        let (_, server) = admin
+            .test_info(&source.source_type, &source.connection)
+            .await?;
+        return Ok(Json(crate::source_readiness::not_applicable(&ctx, server)));
+    };
+    let res = admin
+        .probe(&source.source_type, &source.connection, &probes)
+        .await?;
+    Ok(Json(crate::source_readiness::evaluate(
+        &ctx,
+        res.server,
+        &res.results,
+    )))
 }
 
 fn catalog_response(
@@ -1740,6 +2651,9 @@ fn source_config_from_target(target: TargetConfig) -> SourceConfig {
         changelog_retention_hours: None,
         timestamp_column: None,
         incrementing_column: None,
+        upsert_key_columns: vec![],
+        table_poll: vec![],
+        start_position: Default::default(),
     }
 }
 
@@ -1747,6 +2661,7 @@ pub async fn browse_source_catalog(
     State(state): State<AppState>,
     Json(mut payload): Json<SourceCatalogRequest>,
 ) -> Result<Json<SourceCatalogResponse>, AppError> {
+    route_source_ssh(&state, &mut payload.source).await?;
     if let Some(pid) = payload.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
             preserve_secret_fields(&mut payload.source.connection, &profile.source.connection);
@@ -1794,6 +2709,7 @@ pub async fn browse_target_catalog(
     State(state): State<AppState>,
     Json(mut payload): Json<TargetCatalogRequest>,
 ) -> Result<Json<SourceCatalogResponse>, AppError> {
+    route_target_ssh(&state, &mut payload.target).await?;
     if let Some(pid) = payload.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
             if let Some(stored_target) = &profile.target {
@@ -1832,6 +2748,7 @@ pub async fn inspect_source_table(
     State(state): State<AppState>,
     Json(mut payload): Json<SourceTableInspectRequest>,
 ) -> Result<Json<crate::models::SourceTableInspectResponse>, AppError> {
+    route_source_ssh(&state, &mut payload.source).await?;
     // When a saved profile_id is supplied, merge stored credentials so the caller
     // does not need to re-supply a password (e.g. when editing a saved pipeline).
     if let Some(pid) = payload.profile_id {
@@ -1892,19 +2809,61 @@ fn prepare_trigger_request(
 
 /// Merge stored source credentials into a trigger request when `profile_id` is supplied,
 /// so callers editing a saved profile do not have to re-enter the password.
-async fn restore_trigger_secrets(state: &AppState, payload: &mut TriggerInstallRequest) {
+async fn restore_trigger_secrets(
+    state: &AppState,
+    payload: &mut TriggerInstallRequest,
+) -> Result<(), AppError> {
     if let Some(pid) = payload.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
             preserve_secret_fields(&mut payload.source.connection, &profile.source.connection);
         }
     }
+    route_source_ssh(state, &mut payload.source).await
+}
+
+/// Connection method (ADR 0020): with `ssh_tunnel_id`, host/port become the stable
+/// `cdc-sshtunnel` forward; without it, a formerly tunnelled connection gets its address back.
+async fn route_source_ssh(
+    state: &AppState,
+    source: &mut crate::models::SourceConfig,
+) -> Result<(), AppError> {
+    restore_saved_compare_password(state, "source", &source.source_type, &mut source.connection)
+        .await?;
+    crate::ssh_tunnel::materialize_conn(state, &source.source_type, &mut source.connection)
+        .await
+        .map(|_| ())
+}
+
+async fn route_target_ssh(state: &AppState, target: &mut TargetConfig) -> Result<(), AppError> {
+    restore_saved_compare_password(state, "target", &target.target_type, &mut target.connection)
+        .await?;
+    crate::ssh_tunnel::materialize_conn(state, &target.target_type, &mut target.connection)
+        .await
+        .map(|_| ())
+}
+
+/// The Schema Compare page loads saved profiles with `********` passwords and uses the same
+/// connection for catalog / validate / inspect calls: restore it from a saved compare profile of
+/// the same login. Runs before the stored-pipeline merge (`preserve_secret_fields`), which only
+/// fills an empty or `***` password.
+async fn restore_saved_compare_password(
+    state: &AppState,
+    role: &str,
+    db_type: &str,
+    conn: &mut HashMap<String, String>,
+) -> Result<(), AppError> {
+    if conn.get("password").map(String::as_str) != Some(crate::saved_secret::REDACTED) {
+        return Ok(());
+    }
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_map_from_saved(role, db_type, conn, &saved)
 }
 
 pub async fn preview_source_triggers(
     State(state): State<AppState>,
     Json(mut payload): Json<TriggerInstallRequest>,
 ) -> Result<Json<TriggerPreviewResponse>, AppError> {
-    restore_trigger_secrets(&state, &mut payload).await;
+    restore_trigger_secrets(&state, &mut payload).await?;
     let tables = prepare_trigger_request(&payload)?;
     let result = crate::trigger_cdc::preview_source_triggers(
         &payload.source.source_type,
@@ -1927,7 +2886,7 @@ pub async fn install_source_triggers(
     State(state): State<AppState>,
     Json(mut payload): Json<TriggerInstallRequest>,
 ) -> Result<Json<TriggerInstallResponse>, AppError> {
-    restore_trigger_secrets(&state, &mut payload).await;
+    restore_trigger_secrets(&state, &mut payload).await?;
     let tables = prepare_trigger_request(&payload)?;
     let result = crate::trigger_cdc::install_source_triggers(
         &payload.source.source_type,
@@ -1950,7 +2909,7 @@ pub async fn source_trigger_status(
     State(state): State<AppState>,
     Json(mut payload): Json<TriggerInstallRequest>,
 ) -> Result<Json<TriggerStatusResponse>, AppError> {
-    restore_trigger_secrets(&state, &mut payload).await;
+    restore_trigger_secrets(&state, &mut payload).await?;
     let source_type = payload.source.source_type.trim().to_ascii_lowercase();
     crate::trigger_cdc::Vendor::parse(&source_type)?;
     if source_type != "sqlite" {
@@ -1981,6 +2940,7 @@ pub async fn inspect_target_table(
     State(state): State<AppState>,
     Json(mut payload): Json<TargetTableInspectRequest>,
 ) -> Result<Json<crate::models::SourceTableInspectResponse>, AppError> {
+    route_target_ssh(&state, &mut payload.target).await?;
     // Merge stored target credentials from a saved profile when profile_id is provided.
     if let Some(pid) = payload.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
@@ -2002,10 +2962,108 @@ pub async fn inspect_target_table(
     .await
 }
 
+/// Run generated CREATE statements on a pipeline target (wizard mapping step).
+///
+/// Statements run one at a time so Oracle/SQL Server (one statement per JDBC call)
+/// work the same as Postgres. Only creation DDL is accepted; the run stops at the
+/// first failure and the outcome is written to the audit trail.
+pub async fn create_target_tables(
+    State(state): State<AppState>,
+    Json(mut req): Json<crate::models::TargetDdlRequest>,
+) -> Result<Json<crate::models::TargetDdlResponse>, AppError> {
+    route_target_ssh(&state, &mut req.target).await?;
+    let mut profile_name: Option<String> = None;
+    if let Some(pid) = req.profile_id {
+        if let Ok(Some(profile)) = state.profiles.get(pid).await {
+            if let Some(stored_target) = &profile.target {
+                preserve_secret_fields(&mut req.target.connection, &stored_target.connection);
+            }
+            profile_name = Some(profile.name.clone());
+        }
+    }
+    if !is_supported_database_type(&req.target.target_type) {
+        return Err(AppError::BadRequest(format!(
+            "unsupported target_type: {} (database connectors only)",
+            req.target.target_type
+        )));
+    }
+    validate_connection_fields(&req.target.connection, "target")?;
+    let statements: Vec<String> = req
+        .statements
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if statements.is_empty() {
+        return Err(AppError::BadRequest("statements must not be empty".into()));
+    }
+    if statements.len() > TARGET_DDL_MAX_STATEMENTS {
+        return Err(AppError::BadRequest(format!(
+            "at most {TARGET_DDL_MAX_STATEMENTS} statements per request"
+        )));
+    }
+    for (i, stmt) in statements.iter().enumerate() {
+        crate::ddl_guard::check_create_only(&req.target.target_type, stmt)
+            .map_err(|e| AppError::BadRequest(format!("statement {}: {e}", i + 1)))?;
+    }
+
+    let mut results = Vec::with_capacity(statements.len());
+    let mut failed = false;
+    for (index, stmt) in statements.iter().enumerate() {
+        match connector_catalog::exec_ddl_on_connection(
+            &req.target.target_type,
+            &req.target.connection,
+            stmt,
+        )
+        .await
+        {
+            Ok(()) => results.push(crate::models::TargetDdlStatementResult {
+                index,
+                ok: true,
+                error: None,
+            }),
+            Err(e) => {
+                results.push(crate::models::TargetDdlStatementResult {
+                    index,
+                    ok: false,
+                    error: Some(e.to_string()),
+                });
+                failed = true;
+                break;
+            }
+        }
+    }
+    let executed = results.iter().filter(|r| r.ok).count();
+    crate::audit::emit_system(
+        &state,
+        "target.create_tables",
+        if failed { "failure" } else { "success" },
+        json!({
+            "target_type": req.target.target_type,
+            "host": req.target.connection.get("host"),
+            "database": req.target.connection.get("database"),
+            "statements": statements.len(),
+            "executed": executed,
+            "error": results.iter().find_map(|r| r.error.clone()),
+        }),
+        req.profile_id,
+        profile_name.as_deref(),
+    )
+    .await;
+    Ok(Json(crate::models::TargetDdlResponse {
+        status: !failed,
+        executed,
+        results,
+    }))
+}
+
+const TARGET_DDL_MAX_STATEMENTS: usize = 500;
+
 pub async fn validate_target(
     State(state): State<AppState>,
     Json(mut req): Json<crate::models::TargetCatalogRequest>,
-) -> Result<Json<ValidationResponse>, AppError> {
+) -> Result<Json<crate::models::ConnectionCheckResponse>, AppError> {
+    route_target_ssh(&state, &mut req.target).await?;
     // Restore stored credentials when the caller omits the password (saved profile).
     if let Some(pid) = req.profile_id {
         if let Ok(Some(profile)) = state.profiles.get(pid).await {
@@ -2014,6 +3072,7 @@ pub async fn validate_target(
             }
         }
     }
+    let req_profile_id = req.profile_id;
     let payload = req.target;
     if payload.target_type.trim().is_empty() {
         return Err(AppError::BadRequest("target_type is required".to_string()));
@@ -2037,8 +3096,20 @@ pub async fn validate_target(
         .map(|s| s.as_str())
         .unwrap_or("");
 
-    let message = if crate::clients::JdbcAdminClient::from_env().is_some() {
-        connector_catalog::test_connection(&payload.target_type, &payload.connection).await?
+    let mut server = None;
+    let message = if let Some(admin) = crate::clients::JdbcAdminClient::from_env() {
+        let (msg, info) = admin
+            .test_info(&payload.target_type, &payload.connection)
+            .await?;
+        // A saved pipeline's test also refreshes its stored version (no extra round trip).
+        if let (Some(pid), Some(i)) = (req_profile_id, info.as_ref()) {
+            state
+                .db_versions
+                .record(pid, crate::db_versions::Side::Target, Ok(i))
+                .await;
+        }
+        server = info;
+        msg
     } else {
         match payload.target_type.trim().to_ascii_lowercase().as_str() {
             "postgres" | "postgresql" => {
@@ -2061,9 +3132,10 @@ pub async fn validate_target(
         }
     };
 
-    Ok(Json(ValidationResponse {
+    Ok(Json(crate::models::ConnectionCheckResponse {
         valid: true,
         message,
+        server,
         timestamp: Utc::now(),
     }))
 }
@@ -2481,9 +3553,57 @@ fn merge_profile_lake(
     Some(new_lake)
 }
 
+/// Keep stored JDBC watermark columns when an incremental profile update omits them
+/// (e.g. draft save from a wizard step that did not re-post source fields).
+///
+/// The incoming `capture_mode` is authoritative: every client (native UI, MCP) posts
+/// it explicitly, so a different mode is a deliberate switch (incremental → sync_once,
+/// logical, trigger) and must be stored as sent. Only an update that *stays*
+/// incremental inherits omitted watermark columns from the stored profile.
+fn merge_incremental_source_fields(existing: &SourceConfig, incoming: &mut SourceConfig) {
+    use crate::models::CaptureMode;
+    if incoming.capture_mode != CaptureMode::Incremental {
+        return;
+    }
+    let inc_empty = incoming
+        .incrementing_column
+        .as_ref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    let ts_empty = incoming
+        .timestamp_column
+        .as_ref()
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    if ts_empty {
+        if let Some(ts) = existing
+            .timestamp_column
+            .as_ref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            incoming.timestamp_column = Some(ts.clone());
+        }
+    }
+    if incoming.upsert_key_columns.is_empty() && !existing.upsert_key_columns.is_empty() {
+        incoming.upsert_key_columns = existing.upsert_key_columns.clone();
+    }
+    if inc_empty {
+        if let Some(inc) = existing
+            .incrementing_column
+            .as_ref()
+            .filter(|s| !s.trim().is_empty())
+        {
+            incoming.incrementing_column = Some(inc.clone());
+        }
+    }
+}
+
 fn validate_profile_payload(payload: &ProfileUpsertRequest, strict: bool) -> Result<(), AppError> {
     if strict && payload.name.trim().is_empty() {
         return Err(AppError::BadRequest("profile name is required".to_string()));
+    }
+    if let Some(tags) = payload.tags.as_deref() {
+        crate::models::normalize_tags(tags).map_err(AppError::BadRequest)?;
     }
     if !is_supported_database_type(&payload.source.source_type) {
         return Err(AppError::BadRequest(format!(
@@ -2491,6 +3611,7 @@ fn validate_profile_payload(payload: &ProfileUpsertRequest, strict: bool) -> Res
             payload.source.source_type
         )));
     }
+    crate::start_position::validate_static(&payload.source)?;
     let pattern = payload
         .pattern
         .clone()
@@ -2560,6 +3681,7 @@ fn upsert_from_profile(profile: &crate::models::CdcProfile) -> ProfileUpsertRequ
     ProfileUpsertRequest {
         name: profile.name.clone(),
         description: Some(profile.description.clone()),
+        tags: Some(profile.tags.clone()),
         pattern: Some(profile.pattern.clone()),
         stream_platform: profile.stream_platform,
         transform_strategy: Some(profile.transform_strategy.clone()),
@@ -2569,6 +3691,7 @@ fn upsert_from_profile(profile: &crate::models::CdcProfile) -> ProfileUpsertRequ
         governance: Some(profile.governance.clone()),
         sink_error_policy: Some(profile.sink_error_policy),
         flow: profile.flow.clone(),
+        autostart: Some(profile.autostart),
     }
 }
 
@@ -2606,6 +3729,13 @@ fn build_profile(
             l.name = format!("{pipeline_name}-lake");
         }
     }
+    let tags = payload
+        .tags
+        .as_deref()
+        .map(crate::models::normalize_tags)
+        .transpose()
+        .map_err(AppError::BadRequest)?
+        .unwrap_or_default();
     Ok(crate::models::CdcProfile {
         id: id.unwrap_or_else(Uuid::new_v4),
         name: pipeline_name,
@@ -2621,6 +3751,8 @@ fn build_profile(
         flow: payload.flow,
         status: ProfileStatus::Draft,
         enabled: true,
+        autostart: payload.autostart.unwrap_or(true),
+        resume_on_enable: false,
         last_error: None,
         history: vec![HistoryItem {
             timestamp: now,
@@ -2630,8 +3762,10 @@ fn build_profile(
         }],
         created_at: now,
         updated_at: now,
+        tags,
         connector_name: None,
         sink_connector_name: None,
+        latency_probe: Default::default(),
     })
 }
 
@@ -2779,6 +3913,28 @@ fn is_supported_database_type(value: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
+    #[test]
+    fn profile_action_guard_is_exclusive_per_pipeline_and_released_on_drop() {
+        use super::{ProfileActionGuard, ProfileActionLocks};
+        let locks = ProfileActionLocks::default();
+        let a = uuid::Uuid::new_v4();
+        let b = uuid::Uuid::new_v4();
+        let first = ProfileActionGuard::acquire(&locks, a, "start").unwrap();
+        // Same pipeline: refused with a 409-class error naming the retried action.
+        let err = match ProfileActionGuard::acquire(&locks, a, "resync") {
+            Ok(_) => panic!("second action on the same pipeline must be refused"),
+            Err(e) => e,
+        };
+        assert!(matches!(err, crate::error::AppError::Conflict(_)));
+        assert!(err.to_string_message().contains("retry 'resync'"));
+        // Another pipeline is independent.
+        let other = ProfileActionGuard::acquire(&locks, b, "start").unwrap();
+        drop(first);
+        // Released: the slot can be taken again.
+        ProfileActionGuard::acquire(&locks, a, "start").unwrap();
+        drop(other);
+    }
+
     use super::*;
     use crate::models::{
         CaptureMode, DeliveryMode, FlowConfig, ScheduleConfig, SchemaSelectionMode,
@@ -2789,6 +3945,7 @@ mod tests {
         ProfileUpsertRequest {
             name: String::new(),
             description: None,
+            tags: None,
             pattern: Some(ProfilePattern::SourceToTarget),
             stream_platform: None,
             transform_strategy: Some(TransformStrategy::None),
@@ -2803,6 +3960,9 @@ mod tests {
                 changelog_retention_hours: None,
                 timestamp_column: None,
                 incrementing_column: None,
+                upsert_key_columns: vec![],
+                table_poll: vec![],
+                start_position: Default::default(),
             },
             target: Some(TargetConfig {
                 name: String::new(),
@@ -2822,6 +3982,7 @@ mod tests {
                     full_refresh_minutes: None,
                 },
             },
+            autostart: None,
         }
     }
 
@@ -2857,8 +4018,75 @@ mod tests {
         assert!(validate_profile_payload(&payload, true).is_err());
         payload.source.timestamp_column = Some("updated_at".into());
         assert!(validate_profile_payload(&payload, true).is_err());
+        payload.source.upsert_key_columns = vec!["id".into()];
+        assert!(validate_profile_payload(&payload, true).is_ok());
+        payload.source.upsert_key_columns = vec![];
         payload.source.incrementing_column = Some("id".into());
         assert!(validate_profile_payload(&payload, true).is_ok());
+    }
+
+    #[test]
+    fn merge_incremental_preserves_upsert_keys_when_omitted_on_update() {
+        use crate::models::{CaptureMode, SchemaSelectionMode, SourceConfig, TableSelectionMode};
+        let existing = SourceConfig {
+            source_type: "oracle".into(),
+            connection: HashMap::new(),
+            capture_mode: CaptureMode::Incremental,
+            schema_mode: SchemaSelectionMode::SpecificSchemas,
+            table_mode: TableSelectionMode::SpecificTables,
+            schemas: vec![],
+            tables: vec!["PANDORA.PM_PRODUCT".into()],
+            changelog_retention_hours: None,
+            timestamp_column: Some("UPDATE_DATE".into()),
+            incrementing_column: None,
+            upsert_key_columns: vec!["BRANCH_NO".into(), "PRO_CODE".into()],
+            table_poll: vec![],
+            start_position: Default::default(),
+        };
+        let mut incoming = existing.clone();
+        incoming.upsert_key_columns = vec![];
+        incoming.timestamp_column = None;
+        merge_incremental_source_fields(&existing, &mut incoming);
+        assert_eq!(incoming.upsert_key_columns, existing.upsert_key_columns);
+        assert_eq!(incoming.timestamp_column.as_deref(), Some("UPDATE_DATE"));
+    }
+
+    /// Regression: a profile saved as incremental, then edited to One-time sync,
+    /// came back as incremental because the merge forced the stored mode onto the
+    /// update. The client's explicit mode must win, and no watermark columns may
+    /// leak into the non-incremental profile.
+    #[test]
+    fn merge_incremental_honours_explicit_switch_to_other_mode() {
+        use crate::models::{CaptureMode, SchemaSelectionMode, SourceConfig, TableSelectionMode};
+        let existing = SourceConfig {
+            source_type: "oracle".into(),
+            connection: HashMap::new(),
+            capture_mode: CaptureMode::Incremental,
+            schema_mode: SchemaSelectionMode::SpecificSchemas,
+            table_mode: TableSelectionMode::SpecificTables,
+            schemas: vec![],
+            tables: vec!["PANDORA.PM_PRODUCT".into()],
+            changelog_retention_hours: None,
+            timestamp_column: Some("UPDATE_DATE".into()),
+            incrementing_column: None,
+            upsert_key_columns: vec!["BRANCH_NO".into(), "PRO_CODE".into()],
+            table_poll: vec![],
+            start_position: Default::default(),
+        };
+        for mode in [
+            CaptureMode::SyncOnce,
+            CaptureMode::Logical,
+            CaptureMode::Trigger,
+        ] {
+            let mut incoming = existing.clone();
+            incoming.capture_mode = mode.clone();
+            incoming.timestamp_column = None;
+            incoming.upsert_key_columns = vec![];
+            merge_incremental_source_fields(&existing, &mut incoming);
+            assert_eq!(incoming.capture_mode, mode);
+            assert_eq!(incoming.timestamp_column, None);
+            assert!(incoming.upsert_key_columns.is_empty());
+        }
     }
 }
 
@@ -2867,7 +4095,10 @@ mod tests {
 pub async fn list_compare_profiles(
     State(state): State<AppState>,
 ) -> Result<Json<SchemaCompareProfilesResponse>, AppError> {
-    let profiles = state.compare_profiles.list().await?;
+    let mut profiles = state.compare_profiles.list().await?;
+    profiles
+        .iter_mut()
+        .for_each(SchemaCompareProfile::redact_secrets);
     Ok(Json(SchemaCompareProfilesResponse { profiles }))
 }
 
@@ -2887,7 +4118,13 @@ pub async fn create_compare_profile(
     if profile.name.is_empty() {
         return Err(AppError::BadRequest("Profile name is required".into()));
     }
+    let mut profile = profile;
+    // "Save as new" from a loaded profile sends `********`: take the password of the same login.
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("source", &mut profile.source, &saved)?;
+    crate::saved_secret::restore_from_saved("target", &mut profile.target, &saved)?;
     state.compare_profiles.upsert(&profile).await?;
+    profile.redact_secrets();
     Ok(Json(profile))
 }
 
@@ -2900,6 +4137,8 @@ pub async fn get_compare_profile(
         .get(id)
         .await?
         .ok_or_else(|| AppError::NotFound(format!("compare profile {id} not found")))?;
+    let mut profile = profile;
+    profile.redact_secrets();
     Ok(Json(profile))
 }
 
@@ -2918,7 +4157,11 @@ pub async fn update_compare_profile(
         return Err(AppError::BadRequest("Profile name is required".into()));
     }
 
-    let profile = SchemaCompareProfile {
+    let mut req = req;
+    // `********` keeps the stored password only for the same login (ADR 0005 §11).
+    crate::saved_secret::keep_password("source", &mut req.source, Some(&existing.source))?;
+    crate::saved_secret::keep_password("target", &mut req.target, Some(&existing.target))?;
+    let mut profile = SchemaCompareProfile {
         id,
         name: req.name.trim().to_string(),
         source: req.source,
@@ -2927,6 +4170,7 @@ pub async fn update_compare_profile(
         updated_at: Utc::now(),
     };
     state.compare_profiles.upsert(&profile).await?;
+    profile.redact_secrets();
     Ok(Json(profile))
 }
 
@@ -2938,16 +4182,27 @@ pub async fn delete_compare_profile(
     Ok(Json(json!({ "status": true, "id": id })))
 }
 
-/// Execute a DDL statement (CREATE SCHEMA, CREATE TABLE, ALTER TABLE …)
-/// against the target database specified in the request body.
+/// Execute one schema DDL statement against the target in the request body.
+///
+/// Only CREATE/ALTER/DROP of a schema, table or index is accepted, one statement per
+/// call, and DROP needs `allow_drop: true` (B-11, see `ddl_guard`). Every call is audited.
 pub async fn exec_compare_ddl(
-    State(_state): State<AppState>,
-    Json(req): Json<ExecDdlRequest>,
+    State(state): State<AppState>,
+    Json(mut req): Json<ExecDdlRequest>,
 ) -> Result<Json<serde_json::Value>, AppError> {
-    let stmt = req.statement.trim();
+    let stmt = req.statement.trim().to_string();
     if stmt.is_empty() {
         return Err(AppError::BadRequest("statement is required".into()));
     }
+    let check = crate::ddl_guard::check(&req.target.db_type, &stmt)
+        .map_err(|e| AppError::BadRequest(format!("statement rejected: {e}")))?;
+    if check.destructive && !req.allow_drop {
+        return Err(AppError::BadRequest(
+            "statement drops data; resend with allow_drop: true to confirm".into(),
+        ));
+    }
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("target", &mut req.target, &saved)?;
     let mut connection = std::collections::HashMap::new();
     connection.insert("host".to_string(), req.target.host.clone());
     connection.insert("port".to_string(), req.target.port.clone());
@@ -2955,8 +4210,29 @@ pub async fn exec_compare_ddl(
     connection.insert("username".to_string(), req.target.username.clone());
     connection.insert("password".to_string(), req.target.password.clone());
 
-    crate::connector_catalog::exec_ddl_on_connection(&req.target.db_type, &connection, stmt)
-        .await?;
+    let result =
+        crate::connector_catalog::exec_ddl_on_connection(&req.target.db_type, &connection, &stmt)
+            .await;
+    crate::audit::emit_system(
+        &state,
+        "compare.exec_ddl",
+        if result.is_ok() { "success" } else { "failure" },
+        json!({
+            "db_type": req.target.db_type,
+            "host": req.target.host,
+            "port": req.target.port,
+            "database": req.target.database,
+            "verb": check.verb,
+            "object": check.object,
+            "destructive": check.destructive,
+            "statement": stmt.chars().take(500).collect::<String>(),
+            "error": result.as_ref().err().map(|e| e.to_string()),
+        }),
+        None,
+        None,
+    )
+    .await;
+    result?;
     Ok(Json(json!({ "status": true, "statement": stmt })))
 }
 
@@ -2967,11 +4243,21 @@ pub async fn exec_compare_ddl(
 /// are reported individually so that a single error does not abort the whole
 /// migration run.
 pub async fn copy_compare_data(
-    State(_state): State<AppState>,
-    Json(req): Json<CopyDataRequest>,
+    State(state): State<AppState>,
+    Json(mut req): Json<CopyDataRequest>,
 ) -> Result<Json<CopyDataResponse>, AppError> {
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("source", &mut req.source, &saved)?;
+    crate::saved_secret::restore_from_saved("target", &mut req.target, &saved)?;
     if req.tables.is_empty() {
         return Err(AppError::BadRequest("tables list must not be empty".into()));
+    }
+    if let Some(limit) = req.max_rows {
+        if limit == 0 || limit > 100_000 {
+            return Err(AppError::BadRequest(
+                "max_rows must be between 1 and 100000".into(),
+            ));
+        }
     }
 
     let mut src_conn = HashMap::new();
@@ -3010,6 +4296,7 @@ pub async fn copy_compare_data(
                 &spec.name,
                 req.batch_size,
                 req.truncate_before_copy,
+                req.max_rows,
             ),
         )
         .await
@@ -3062,9 +4349,11 @@ pub async fn copy_compare_data(
 // ── Table Data Preview ────────────────────────────────────────────────────────
 
 pub async fn count_compare_schema(
-    State(_state): State<AppState>,
-    Json(req): Json<SchemaCountsRequest>,
+    State(state): State<AppState>,
+    Json(mut req): Json<SchemaCountsRequest>,
 ) -> Result<Json<SchemaCountsResponse>, AppError> {
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("connection", &mut req.connection, &saved)?;
     let mut conn = HashMap::new();
     conn.insert("host".to_string(), req.connection.host.clone());
     conn.insert("port".to_string(), req.connection.port.clone());
@@ -3083,9 +4372,11 @@ pub async fn count_compare_schema(
 }
 
 pub async fn count_compare_table(
-    State(_state): State<AppState>,
-    Json(req): Json<TableCountRequest>,
+    State(state): State<AppState>,
+    Json(mut req): Json<TableCountRequest>,
 ) -> Result<Json<TableCountResponse>, AppError> {
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("connection", &mut req.connection, &saved)?;
     let mut conn = HashMap::new();
     conn.insert("host".to_string(), req.connection.host.clone());
     conn.insert("port".to_string(), req.connection.port.clone());
@@ -3109,9 +4400,11 @@ pub async fn count_compare_table(
 }
 
 pub async fn preview_compare_table(
-    State(_state): State<AppState>,
-    Json(req): Json<TablePreviewRequest>,
+    State(state): State<AppState>,
+    Json(mut req): Json<TablePreviewRequest>,
 ) -> Result<Json<TablePreviewResponse>, AppError> {
+    let saved = state.compare_profiles.list().await?;
+    crate::saved_secret::restore_from_saved("connection", &mut req.connection, &saved)?;
     let mut conn = HashMap::new();
     conn.insert("host".to_string(), req.connection.host.clone());
     conn.insert("port".to_string(), req.connection.port.clone());

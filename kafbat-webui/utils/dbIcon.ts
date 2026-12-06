@@ -7,12 +7,17 @@ const DB_ICONS: Record<string, string> = {
   db2:        "/images/drivers/db2_i_icon_big.png",
   informix:   "/images/drivers/informix_icon_big.png",
   sqlite:     "/images/drivers/sqlite_icon_big.png",
+  redis:      "/images/drivers/redis_icon_big.png",
 }
 
 const FALLBACK = "/images/drivers/database_icon@2x.png"
 
+/** Other spellings of the same vendor used by profiles and connectors. */
+const ALIASES: Record<string, string> = { postgresql: "postgres", mssql: "sqlserver" }
+
 export function dbIconPath(type: string | null | undefined): string {
-  return DB_ICONS[(type ?? "").toLowerCase()] ?? FALLBACK
+  const key = (type ?? "").toLowerCase()
+  return DB_ICONS[ALIASES[key] ?? key] ?? FALLBACK
 }
 
 export interface DbTypeOption {

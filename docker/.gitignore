@@ -1,3 +1,7 @@
+# Legacy dev config (before docker/dev/): may still hold secrets — never commit it.
+# docker/dev/secrets.sh imports it once; delete it afterwards.
 .env
 .env.local
-.env.production
+# docker/dev: settings in env/dev.env (committed); secrets and runtime data are not.
+dev/secrets/
+dev/olake-data/

@@ -376,6 +376,8 @@ mod tests {
 
     fn lake_profile(zone: LakeZone, mode: ChangeMode, format: TableFormat) -> CdcProfile {
         CdcProfile {
+            autostart: true,
+            resume_on_enable: false,
             id: Uuid::new_v4(),
             name: "Commerce Orders".into(),
             description: "lake landing".into(),
@@ -399,6 +401,9 @@ mod tests {
                 changelog_retention_hours: None,
                 timestamp_column: None,
                 incrementing_column: None,
+                upsert_key_columns: vec![],
+                table_poll: vec![],
+                start_position: Default::default(),
             },
             target: None,
             lake: Some(LakeDestination {
@@ -434,8 +439,10 @@ mod tests {
             history: vec![],
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            tags: vec![],
             connector_name: None,
             sink_connector_name: None,
+            latency_probe: Default::default(),
         }
     }
 

@@ -13,7 +13,7 @@ use crate::connector_meta::{ConnectorConnectionView, ConnectorInsight, Connector
 use crate::error::AppError;
 use crate::models::{
     SchemaCountsResponse, SourceTableColumn, SourceTableInspectRequest, SourceTableInspectResponse,
-    TableCountResponse, TablePreviewResponse,
+    TableCountResponse, TableIndex, TablePreviewResponse,
 };
 
 const SYSTEM_SCHEMAS: &[&str] = &[
@@ -41,6 +41,8 @@ pub struct LiveCatalog {
     pub tables: Vec<LiveTable>,
 }
 
+/// Cap tables returned when browsing the whole database (no schema filter).
+const CATALOG_TABLE_MAX: i64 = 20_000;
 const EXACT_COUNT_TABLE_LIMIT: usize = 80;
 const EXACT_COUNT_BUDGET: Duration = Duration::from_secs(6);
 const EXACT_COUNT_PER_TABLE: Duration = Duration::from_secs(2);
@@ -55,6 +57,11 @@ fn jdbc_admin() -> Option<JdbcAdminClient> {
     JdbcAdminClient::from_env()
 }
 
+/// True when `ORCH_JDBC_ADMIN_URL` points at a cdc-jdbc-admin instance.
+pub(crate) fn jdbc_admin_configured() -> bool {
+    jdbc_admin().is_some()
+}
+
 fn require_jdbc_admin(db_type: &str) -> Result<JdbcAdminClient, AppError> {
     jdbc_admin().ok_or_else(|| {
         AppError::BadRequest(format!(
@@ -63,32 +70,24 @@ fn require_jdbc_admin(db_type: &str) -> Result<JdbcAdminClient, AppError> {
     })
 }
 
-pub async fn test_connection(
-    db_type: &str,
-    connection: &HashMap<String, String>,
-) -> Result<String, AppError> {
-    if let Some(admin) = jdbc_admin() {
-        return admin.test(db_type, connection).await;
-    }
-    match db_type.trim().to_ascii_lowercase().as_str() {
-        "postgres" | "postgresql" => {
-            let insight = insight_from_connection(db_type, connection);
-            postgres_client(&insight).await?;
-            let host = connection.get("host").map(|s| s.as_str()).unwrap_or("");
-            let port = connection.get("port").map(|s| s.as_str()).unwrap_or("");
-            Ok(format!("source connection successful: {host}:{port}"))
-        }
-        other => Err(AppError::BadRequest(format!(
-            "{other} connection test requires cdc-jdbc-admin — set ORCH_JDBC_ADMIN_URL"
-        ))),
-    }
-}
-
 pub async fn load_live_catalog_from_connection(
     source_type: &str,
     connection: &HashMap<String, String>,
     schema_filter: &[String],
 ) -> Result<LiveCatalog, AppError> {
+    // Postgres catalog always uses the native driver (pg_namespace + pg_class). jdbc-admin
+    // is reserved for Oracle/DB2 and other Type 4-only paths in Compose.
+    match source_type.trim().to_ascii_lowercase().as_str() {
+        "postgres" | "postgresql" => {
+            return load_postgres_or_err(
+                &insight_from_connection(source_type, connection),
+                schema_filter,
+            )
+            .await;
+        }
+        _ => {}
+    }
+
     if let Some(admin) = jdbc_admin() {
         let (schemas, tables) = admin
             .catalog(source_type, connection, schema_filter)
@@ -97,13 +96,6 @@ pub async fn load_live_catalog_from_connection(
     }
 
     match source_type.trim().to_ascii_lowercase().as_str() {
-        "postgres" | "postgresql" => {
-            load_postgres_or_err(
-                &insight_from_connection(source_type, connection),
-                schema_filter,
-            )
-            .await
-        }
         "mysql" | "mariadb" | "sqlserver" | "mssql" | "sqlite" => {
             let (schemas, tables) =
                 crate::trigger_cdc::live_catalog(source_type, connection).await?;
@@ -289,11 +281,13 @@ async fn exec_ddl_native(
     }
 }
 
-fn postgres_ddl_detail(err: &tokio_postgres::Error) -> String {
+/// Readable text for a PostgreSQL error. `tokio_postgres::Error`'s `Display` is just
+/// "db error"; the server's message, SQLSTATE, detail and hint live in `as_db_error()`.
+pub(crate) fn postgres_ddl_detail(err: &tokio_postgres::Error) -> String {
     let Some(db) = err.as_db_error() else {
         return err.to_string();
     };
-    let mut msg = db.message().to_string();
+    let mut msg = format!("{} [SQLSTATE {}]", db.message(), db.code().code());
     if let Some(d) = db.detail() {
         msg.push_str(&format!(" — {d}"));
     }
@@ -355,6 +349,7 @@ pub async fn copy_table_data(
     table: &str,
     batch_size: usize,
     truncate_before_copy: bool,
+    max_rows: Option<u64>,
 ) -> Result<i64, AppError> {
     copy_mapped_table_data(
         src_type,
@@ -367,6 +362,7 @@ pub async fn copy_table_data(
         table,
         batch_size,
         truncate_before_copy,
+        max_rows,
     )
     .await
 }
@@ -390,6 +386,7 @@ pub async fn copy_mapped_table_data(
     tgt_table: &str,
     batch_size: usize,
     truncate_before_copy: bool,
+    max_rows: Option<u64>,
 ) -> Result<i64, AppError> {
     let src_norm = src_type.trim().to_ascii_lowercase();
     let tgt_norm = tgt_type.trim().to_ascii_lowercase();
@@ -405,6 +402,7 @@ pub async fn copy_mapped_table_data(
                 tgt_table,
                 batch_size,
                 truncate_before_copy,
+                max_rows,
             )
             .await
         }
@@ -420,6 +418,7 @@ pub async fn copy_mapped_table_data(
                 tgt_table,
                 batch_size,
                 truncate_before_copy,
+                max_rows,
             )
             .await
         }
@@ -444,7 +443,7 @@ pub(crate) fn postgres_json_row(columns: &[String], row: &[Value]) -> Value {
     Value::Object(obj)
 }
 
-/// Copy rows from a JDBC-only source to PostgreSQL via cdc-jdbc-admin preview pages.
+/// Copy rows from a JDBC-only source to PostgreSQL via one cdc-jdbc-admin stream.
 #[allow(clippy::too_many_arguments)]
 async fn copy_via_jdbc_admin_to_postgres(
     src_type: &str,
@@ -456,7 +455,65 @@ async fn copy_via_jdbc_admin_to_postgres(
     tgt_table: &str,
     batch_size: usize,
     truncate_before_copy: bool,
+    max_rows: Option<u64>,
 ) -> Result<i64, AppError> {
+    stream_jdbc_admin_to_postgres(
+        src_type,
+        src_conn,
+        tgt_conn,
+        src_schema,
+        src_table,
+        tgt_schema,
+        tgt_table,
+        &StreamCopyOptions {
+            truncate_before_copy,
+            max_rows,
+            batch_rows: batch_size,
+            skip_existing: false,
+            progress: None,
+            cancel: None,
+        },
+    )
+    .await
+}
+
+/// How [`stream_jdbc_admin_to_postgres`] writes into the target.
+#[derive(Default, Clone)]
+pub(crate) struct StreamCopyOptions {
+    /// `TRUNCATE` the target table before the first row.
+    pub truncate_before_copy: bool,
+    /// Stop after this many rows (pushed down to the source as a row cap).
+    pub max_rows: Option<u64>,
+    /// Rows per target `INSERT` (clamped to 1..=5000).
+    pub batch_rows: usize,
+    /// `ON CONFLICT DO NOTHING`: keep rows already in the target. Lets an initial load
+    /// run (or re-run) beside a live pipeline without overwriting fresher upserts.
+    pub skip_existing: bool,
+    /// Rows written so far, for progress reporting.
+    pub progress: Option<std::sync::Arc<std::sync::atomic::AtomicI64>>,
+    /// Checked between batches; when set the copy stops with an error.
+    pub cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+}
+
+/// Copy a JDBC source table into PostgreSQL through a single cdc-jdbc-admin stream.
+///
+/// The source runs exactly one forward-only `SELECT *` (optionally row-capped); rows are
+/// inserted in batches as they arrive, so memory stays flat and the read is linear.
+/// The previous implementation paged through `preview`, which re-read every earlier row
+/// for each page — quadratic and unsafe against large production tables.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn stream_jdbc_admin_to_postgres(
+    src_type: &str,
+    src_conn: &HashMap<String, String>,
+    tgt_conn: &HashMap<String, String>,
+    src_schema: &str,
+    src_table: &str,
+    tgt_schema: &str,
+    tgt_table: &str,
+    opts: &StreamCopyOptions,
+) -> Result<i64, AppError> {
+    use std::sync::atomic::Ordering;
+
     let admin = require_jdbc_admin(src_type)?;
     let tgt_qualified = quote_qualified(tgt_schema, tgt_table)?;
 
@@ -465,42 +522,57 @@ async fn copy_via_jdbc_admin_to_postgres(
         .await
         .map_err(|e| AppError::BadRequest(format!("target connection failed: {e}")))?;
 
-    if truncate_before_copy {
+    if opts.max_rows == Some(0) {
+        return Ok(0);
+    }
+    let mut stream = admin
+        .open_stream(src_type, src_conn, src_schema, src_table, opts.max_rows)
+        .await?;
+    let columns = stream.columns().to_vec();
+
+    // Truncate only once the source read is open, so a bad source never empties the target.
+    if opts.truncate_before_copy {
         tgt_client
             .execute(&format!("TRUNCATE TABLE {tgt_qualified}"), &[])
             .await
-            .map_err(|e| AppError::BadRequest(format!("TRUNCATE {tgt_qualified} failed: {e}")))?;
+            .map_err(|e| {
+                AppError::BadRequest(format!(
+                    "TRUNCATE {tgt_qualified} failed: {}",
+                    postgres_ddl_detail(&e)
+                ))
+            })?;
     }
 
+    let conflict = if opts.skip_existing {
+        " ON CONFLICT DO NOTHING"
+    } else {
+        ""
+    };
     let insert_sql = format!(
         "INSERT INTO {tgt_qualified} \
          SELECT (json_populate_record(NULL::{tgt_qualified}, value)).* \
-         FROM json_array_elements($1::text::json)"
+         FROM json_array_elements($1::text::json){conflict}"
     );
-
-    let effective_batch = batch_size.clamp(1, 5000) as u64;
-    let mut page: u64 = 0;
+    let batch_rows = opts.batch_rows.clamp(1, 5000);
     let mut copied: i64 = 0;
 
     loop {
-        let preview = admin
-            .preview(
-                src_type,
-                src_conn,
-                src_schema,
-                src_table,
-                page,
-                effective_batch,
-                None,
-            )
-            .await?;
-        if preview.rows.is_empty() {
+        if opts
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+        {
+            return Err(AppError::BadRequest(format!(
+                "copy of {src_schema}.{src_table} cancelled after {copied} row(s)"
+            )));
+        }
+        let rows = stream.next_batch(batch_rows).await?;
+        if rows.is_empty() {
             break;
         }
-        let objects: Vec<Value> = preview
-            .rows
+        let objects: Vec<Value> = rows
             .iter()
-            .map(|row| postgres_json_row(&preview.columns, row))
+            .map(|row| postgres_json_row(&columns, row))
             .collect();
         let batch_len = objects.len();
         let json_array_str = Value::Array(objects).to_string();
@@ -508,13 +580,15 @@ async fn copy_via_jdbc_admin_to_postgres(
             .execute(insert_sql.as_str(), &[&json_array_str])
             .await
             .map_err(|e| {
-                AppError::BadRequest(format!("INSERT into {tgt_qualified} failed: {e}"))
+                AppError::BadRequest(format!(
+                    "INSERT into {tgt_qualified} failed after {copied} row(s): {}",
+                    postgres_ddl_detail(&e)
+                ))
             })?;
         copied += batch_len as i64;
-        if !preview.has_more {
-            break;
+        if let Some(progress) = &opts.progress {
+            progress.store(copied, Ordering::Relaxed);
         }
-        page += 1;
     }
 
     Ok(copied)
@@ -553,6 +627,7 @@ async fn copy_postgres_to_postgres(
     tgt_table: &str,
     _batch_size: usize, // not used for COPY — streaming is unbounded
     truncate_before_copy: bool,
+    max_rows: Option<u64>,
 ) -> Result<i64, AppError> {
     let src_qualified = quote_qualified(src_schema, src_table)?;
     let tgt_qualified = quote_qualified(tgt_schema, tgt_table)?;
@@ -572,29 +647,73 @@ async fn copy_postgres_to_postgres(
     let row_count: i64 = src_client
         .query_one(&format!("SELECT COUNT(*) FROM {src_qualified}"), &[])
         .await
-        .map_err(|e| AppError::BadRequest(format!("COUNT on {src_qualified} failed: {e}")))?
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "COUNT on {src_qualified} failed: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?
         .get(0);
+    let copy_limit = max_rows
+        .map(|max| max.min(row_count as u64))
+        .unwrap_or(row_count as u64);
 
     if truncate_before_copy {
         tgt_client
             .execute(&format!("TRUNCATE TABLE {tgt_qualified}"), &[])
             .await
-            .map_err(|e| AppError::BadRequest(format!("TRUNCATE {tgt_qualified} failed: {e}")))?;
+            .map_err(|e| {
+                AppError::BadRequest(format!(
+                    "TRUNCATE {tgt_qualified} failed: {}",
+                    postgres_ddl_detail(&e)
+                ))
+            })?;
     }
 
-    let copy_out_sql = format!("COPY {src_qualified} TO STDOUT WITH (FORMAT CSV, NULL '\\N')");
-    let copy_in_sql = format!("COPY {tgt_qualified} FROM STDIN WITH (FORMAT CSV, NULL '\\N')");
+    // Copy only the columns both tables share, by name. A positional `SELECT *` breaks as
+    // soon as the target has an extra column — including the `__deleted` column the
+    // Debezium sink adds with delete.handling.mode=rewrite.
+    let columns = shared_copy_columns(
+        &src_client,
+        src_schema,
+        src_table,
+        &tgt_client,
+        tgt_schema,
+        tgt_table,
+    )
+    .await?;
+    let column_list = columns.join(", ");
+    let limit_clause = if max_rows.is_some() {
+        format!(" LIMIT {copy_limit}")
+    } else {
+        String::new()
+    };
+    let copy_out_sql = format!(
+        "COPY (SELECT {column_list} FROM {src_qualified}{limit_clause}) TO STDOUT WITH (FORMAT CSV, NULL '\\N')"
+    );
+    let copy_in_sql =
+        format!("COPY {tgt_qualified} ({column_list}) FROM STDIN WITH (FORMAT CSV, NULL '\\N')");
 
     let byte_stream = src_client
         .copy_out(copy_out_sql.as_str())
         .await
-        .map_err(|e| AppError::BadRequest(format!("COPY OUT setup on {src_qualified}: {e}")))?;
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "COPY OUT setup on {src_qualified}: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
 
     // copy_in<T: ToStatement, U: Buf> — let Rust infer U = bytes::Bytes from usage below.
     let sink = tgt_client
         .copy_in(copy_in_sql.as_str())
         .await
-        .map_err(|e| AppError::BadRequest(format!("COPY IN setup on {tgt_qualified}: {e}")))?;
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "COPY IN setup on {tgt_qualified}: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
 
     // `CopyInSink<T>` is `!Unpin`; pin both sides on the stack so that
     // `StreamExt::next` and `SinkExt::send` / `SinkExt::close` work.
@@ -605,19 +724,87 @@ async fn copy_postgres_to_postgres(
 
     // Pipe raw bytes from source directly to target — no deserialise/reserialise.
     while let Some(chunk) = byte_stream.next().await {
-        let chunk = chunk
-            .map_err(|e| AppError::BadRequest(format!("COPY OUT read on {src_qualified}: {e}")))?;
-        sink.send(chunk)
-            .await
-            .map_err(|e| AppError::BadRequest(format!("COPY IN write on {tgt_qualified}: {e}")))?;
+        let chunk = chunk.map_err(|e| {
+            AppError::BadRequest(format!(
+                "COPY OUT read on {src_qualified}: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
+        sink.send(chunk).await.map_err(|e| {
+            AppError::BadRequest(format!(
+                "COPY IN write on {tgt_qualified}: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
     }
 
     // Flush and signal EOF (COPY done message) to Postgres.
-    sink.close()
-        .await
-        .map_err(|e| AppError::BadRequest(format!("COPY IN close on {tgt_qualified}: {e}")))?;
+    sink.close().await.map_err(|e| {
+        AppError::BadRequest(format!(
+            "COPY IN close on {tgt_qualified}: {}",
+            postgres_ddl_detail(&e)
+        ))
+    })?;
 
-    Ok(row_count)
+    Ok(if max_rows.is_some() {
+        copy_limit as i64
+    } else {
+        row_count
+    })
+}
+
+/// Quoted column names present in both tables (source order), skipping generated
+/// target columns that COPY cannot write.
+async fn shared_copy_columns(
+    src_client: &tokio_postgres::Client,
+    src_schema: &str,
+    src_table: &str,
+    tgt_client: &tokio_postgres::Client,
+    tgt_schema: &str,
+    tgt_table: &str,
+) -> Result<Vec<String>, AppError> {
+    const SQL: &str = "SELECT column_name, is_generated FROM information_schema.columns \
+                       WHERE table_schema = $1 AND table_name = $2 ORDER BY ordinal_position";
+    let src_rows = src_client
+        .query(SQL, &[&src_schema, &src_table])
+        .await
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "column lookup on source failed: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
+    let tgt_rows = tgt_client
+        .query(SQL, &[&tgt_schema, &tgt_table])
+        .await
+        .map_err(|e| {
+            AppError::BadRequest(format!(
+                "column lookup on target failed: {}",
+                postgres_ddl_detail(&e)
+            ))
+        })?;
+    if tgt_rows.is_empty() {
+        return Err(AppError::BadRequest(format!(
+            "target table {tgt_schema}.{tgt_table} does not exist or has no columns"
+        )));
+    }
+    let writable: std::collections::HashSet<String> = tgt_rows
+        .iter()
+        .filter(|r| r.get::<_, String>(1) == "NEVER")
+        .map(|r| r.get::<_, String>(0))
+        .collect();
+    let columns: Vec<String> = src_rows
+        .iter()
+        .map(|r| r.get::<_, String>(0))
+        .filter(|c| writable.contains(c))
+        .filter_map(|c| quote_ident(&c))
+        .collect();
+    if columns.is_empty() {
+        return Err(AppError::BadRequest(format!(
+            "no columns in common between {src_schema}.{src_table} and {tgt_schema}.{tgt_table}"
+        )));
+    }
+    Ok(columns)
 }
 
 // ── Table Data Preview ────────────────────────────────────────────────────────
@@ -875,28 +1062,61 @@ async fn load_postgres_catalog(
         )
         .await
         .map_err(|e| AppError::BadRequest(format!("failed to list schemas: {e}")))?;
+    let schema_filter_norm: Vec<String> = schema_filter
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     let schemas: Vec<String> = schema_rows
         .into_iter()
         .filter_map(|row| row.try_get::<_, String>(0).ok())
         .filter(|name| !is_system_schema(name))
+        .filter(|name| {
+            schema_filter_norm.is_empty()
+                || schema_filter_norm
+                    .iter()
+                    .any(|wanted| wanted.eq_ignore_ascii_case(name))
+        })
         .collect();
 
-    let table_rows = client
-        .query(
-            "SELECT n.nspname, c.relname, \
-                    CASE WHEN c.reltuples < 0 THEN NULL \
-                         ELSE ROUND(c.reltuples)::bigint END \
-             FROM pg_class c \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             WHERE c.relkind IN ('r', 'p') \
-               AND n.nspname NOT LIKE 'pg_%' \
-               AND n.nspname <> 'information_schema' \
-             ORDER BY n.nspname, c.relname \
-             LIMIT 500",
-            &[],
-        )
-        .await
-        .map_err(|e| AppError::BadRequest(format!("failed to list tables: {e}")))?;
+    let table_rows = if schema_filter_norm.is_empty() {
+        client
+            .query(
+                &format!(
+                    "SELECT n.nspname, c.relname, \
+                            CASE WHEN c.reltuples < 0 THEN NULL \
+                                 ELSE ROUND(c.reltuples)::bigint END \
+                     FROM pg_class c \
+                     JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE c.relkind IN ('r', 'p') \
+                       AND n.nspname NOT LIKE 'pg_%' \
+                       AND n.nspname <> 'information_schema' \
+                     ORDER BY n.nspname, c.relname \
+                     LIMIT {CATALOG_TABLE_MAX}"
+                ),
+                &[],
+            )
+            .await
+            .map_err(|e| AppError::BadRequest(format!("failed to list tables: {e}")))?
+    } else {
+        client
+            .query(
+                "SELECT n.nspname, c.relname, \
+                        CASE WHEN c.reltuples < 0 THEN NULL \
+                             ELSE ROUND(c.reltuples)::bigint END \
+                 FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relkind IN ('r', 'p') \
+                   AND n.nspname NOT LIKE 'pg_%' \
+                   AND n.nspname <> 'information_schema' \
+                   AND n.nspname = ANY($1::text[]) \
+                 ORDER BY n.nspname, c.relname",
+                &[&schema_filter_norm],
+            )
+            .await
+            .map_err(|e| AppError::BadRequest(format!("failed to list tables: {e}")))?
+    };
     let mut tables: Vec<LiveTable> = table_rows
         .into_iter()
         .filter_map(|row| {
@@ -957,10 +1177,15 @@ async fn inspect_postgres_table(
                     ), 0), \
                     EXISTS ( \
                       SELECT 1 FROM pg_index i \
-                      WHERE i.indrelid = a.attrelid AND i.indisunique AND a.attnum = ANY(i.indkey) \
-                    ) \
+                      WHERE i.indrelid = a.attrelid AND i.indisunique AND i.indpred IS NULL \
+                        AND i.indnkeyatts = 1 AND i.indkey[0] = a.attnum \
+                    ), \
+                    pg_catalog.pg_get_expr(d.adbin, d.adrelid), \
+                    (a.attidentity <> '' \
+                      OR COALESCE(pg_catalog.pg_get_expr(d.adbin, d.adrelid), '') LIKE 'nextval(%') \
              FROM pg_attribute a \
              JOIN pg_class c ON c.oid = a.attrelid \
+             LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
              JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = $1 \
                AND c.relname = $2 \
@@ -987,6 +1212,8 @@ async fn inspect_postgres_table(
         let position: i16 = row.try_get(3).unwrap_or(0);
         let pk_position: i32 = row.try_get(4).unwrap_or(0);
         let unique: bool = row.try_get(5).unwrap_or(false);
+        let default_value: Option<String> = row.try_get(6).ok().flatten();
+        let auto_increment: bool = row.try_get(7).unwrap_or(false);
         if pk_position > 0 {
             primary_key.push((pk_position, name.clone()));
         }
@@ -1002,9 +1229,14 @@ async fn inspect_postgres_table(
                 None
             },
             unique,
+            size: None,
+            scale: None,
+            default_value,
+            auto_increment,
         });
     }
     primary_key.sort_by_key(|(position, _)| *position);
+    let indexes = load_postgres_indexes(&client, schema, table).await;
     let primary_key: Vec<String> = primary_key.into_iter().map(|(_, name)| name).collect();
 
     let mut row_count = None;
@@ -1036,10 +1268,64 @@ async fn inspect_postgres_table(
         row_count,
         primary_key,
         columns,
+        indexes,
         rows,
         limit,
         timestamp: chrono::Utc::now(),
     })
+}
+
+/// Indexes and unique constraints for one table (key columns only, INCLUDE columns skipped).
+/// Best effort: `None` when the catalog query fails.
+async fn load_postgres_indexes(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    table: &str,
+) -> Option<Vec<TableIndex>> {
+    let rows = client
+        .query(
+            "SELECT ic.relname::text, \
+                    i.indisunique, \
+                    pg_catalog.pg_get_expr(i.indpred, i.indrelid), \
+                    EXISTS (SELECT 1 FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord) \
+                            WHERE k.ord <= i.indnkeyatts AND k.attnum = 0), \
+                    ARRAY( \
+                      SELECT a.attname::text \
+                      FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord) \
+                      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
+                      WHERE k.ord <= i.indnkeyatts \
+                      ORDER BY k.ord \
+                    ), \
+                    ARRAY( \
+                      SELECT a.attname::text \
+                      FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(attnum, ord) \
+                      JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum \
+                      WHERE k.ord <= i.indnkeyatts \
+                        AND (i.indoption::int2[])[k.ord - 1] & 1 = 1 \
+                      ORDER BY k.ord \
+                    ) \
+             FROM pg_index i \
+             JOIN pg_class ic ON ic.oid = i.indexrelid \
+             JOIN pg_class c ON c.oid = i.indrelid \
+             JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = $1 AND c.relname = $2 \
+             ORDER BY ic.relname",
+            &[&schema, &table],
+        )
+        .await
+        .ok()?;
+    Some(
+        rows.into_iter()
+            .map(|row| TableIndex {
+                name: row.try_get(0).unwrap_or_default(),
+                unique: row.try_get(1).unwrap_or(false),
+                filter: row.try_get(2).ok().flatten(),
+                expression: row.try_get(3).unwrap_or(false),
+                columns: row.try_get(4).unwrap_or_default(),
+                descending: row.try_get(5).unwrap_or_default(),
+            })
+            .collect(),
+    )
 }
 
 async fn fill_primary_keys(client: &tokio_postgres::Client, tables: &mut [LiveTable]) {
@@ -1125,6 +1411,98 @@ pub async fn postgres_primary_keys(
             })
             .collect(),
     ))
+}
+
+/// Key-column facts for every user table on a PostgreSQL **source** that has no
+/// PRIMARY KEY, keyed by `(schema, table)` with the names as stored (not folded).
+///
+/// Debezium emits a null record key for such tables, which a `record_key` JDBC
+/// sink cannot consume. Callers turn these facts into `message.key.columns`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeylessTable {
+    /// Narrowest valid, non-partial, non-expression UNIQUE index whose key
+    /// columns are all NOT NULL. Empty when none exists.
+    pub unique_key: Vec<String>,
+    /// Identity columns on the table or any partition ancestor.
+    pub identity: Vec<String>,
+    /// Partition-key columns of the table or any partition ancestor.
+    pub partition_key: Vec<String>,
+}
+
+impl KeylessTable {
+    /// Best record key: a real unique index, else identity + partition key
+    /// (a partitioned table can't hold a PK without its partition key).
+    pub fn derived_key(&self) -> Vec<String> {
+        if !self.unique_key.is_empty() {
+            return self.unique_key.clone();
+        }
+        if self.identity.is_empty() {
+            return Vec::new();
+        }
+        let mut key = self.identity.clone();
+        for col in &self.partition_key {
+            if !key.contains(col) {
+                key.push(col.clone());
+            }
+        }
+        key
+    }
+}
+
+pub async fn postgres_keyless_tables(
+    client: &tokio_postgres::Client,
+) -> Result<HashMap<(String, String), KeylessTable>, AppError> {
+    let rows = client
+        .query(
+            "WITH t AS ( \
+               SELECT c.oid, n.nspname, c.relname \
+               FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+               WHERE c.relkind IN ('r','p') \
+                 AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' \
+                 AND NOT EXISTS (SELECT 1 FROM pg_index p WHERE p.indrelid = c.oid AND p.indisprimary) \
+             ), rel AS ( \
+               SELECT t.oid, t.oid AS relid FROM t \
+               UNION SELECT t.oid, a.relid FROM t, pg_partition_ancestors(t.oid) a \
+             ) \
+             SELECT t.nspname, t.relname, \
+               COALESCE((SELECT u.cols FROM ( \
+                   SELECT i.indexrelid, array_agg(a.attname::text ORDER BY x.ord) AS cols, \
+                          bool_and(a.attnotnull) AS nn \
+                   FROM pg_index i \
+                   JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS x(attnum, ord) ON x.ord <= i.indnkeyatts \
+                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = x.attnum \
+                   WHERE i.indrelid = t.oid AND i.indisunique AND i.indisvalid \
+                     AND i.indpred IS NULL AND i.indexprs IS NULL \
+                   GROUP BY i.indexrelid) u \
+                 WHERE u.nn ORDER BY cardinality(u.cols), u.indexrelid LIMIT 1), '{}') AS unique_key, \
+               COALESCE((SELECT array_agg(DISTINCT a.attname::text) FROM rel \
+                 JOIN pg_attribute a ON a.attrelid = rel.relid \
+                 WHERE rel.oid = t.oid AND a.attidentity <> '' AND NOT a.attisdropped), '{}') AS identity_cols, \
+               COALESCE((SELECT array_agg(DISTINCT a.attname::text) FROM rel \
+                 JOIN pg_partitioned_table pt ON pt.partrelid = rel.relid \
+                 JOIN pg_attribute a ON a.attrelid = rel.relid AND a.attnum = ANY (pt.partattrs::int2[]) \
+                 WHERE rel.oid = t.oid), '{}') AS partition_cols \
+             FROM t",
+            &[],
+        )
+        .await
+        .map_err(|e| AppError::BadRequest(format!("failed to read source key columns: {e}")))?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (Ok(schema), Ok(table)) = (row.try_get::<_, String>(0), row.try_get::<_, String>(1))
+        else {
+            continue;
+        };
+        map.insert(
+            (schema, table),
+            KeylessTable {
+                unique_key: row.try_get(2).unwrap_or_default(),
+                identity: row.try_get(3).unwrap_or_default(),
+                partition_key: row.try_get(4).unwrap_or_default(),
+            },
+        );
+    }
+    Ok(map)
 }
 
 fn quote_ident(name: &str) -> Option<String> {

@@ -1,0 +1,71 @@
+[
+  {
+    "source": "oracle",
+    "target": "postgres",
+    "statements": [
+      "CREATE SCHEMA IF NOT EXISTS \"pandora\"",
+      "CREATE TABLE IF NOT EXISTS \"pandora\".\"pm_probrand\" (\n  \"brand_id\" BIGINT NOT NULL,\n  \"brand_code\" VARCHAR(20) NOT NULL,\n  \"brand_name\" VARCHAR(200),\n  \"price\" NUMERIC(12,2) DEFAULT 0,\n  \"qty\" NUMERIC,\n  \"created_at\" TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n  \"note\" TEXT DEFAULT 'n/a',\n  PRIMARY KEY (\"brand_id\")\n)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS \"uq_pm_probrand_code\" ON \"pandora\".\"pm_probrand\" (\"brand_code\")",
+      "CREATE INDEX IF NOT EXISTS \"ix_pm_probrand_name_price\" ON \"pandora\".\"pm_probrand\" (\"brand_name\", \"price\" DESC)"
+    ]
+  },
+  {
+    "source": "postgres",
+    "target": "postgres",
+    "statements": [
+      "CREATE SCHEMA IF NOT EXISTS \"shop\"",
+      "CREATE TABLE IF NOT EXISTS \"shop\".\"product\" (\n  \"id\" bigint NOT NULL,\n  \"sku\" character varying(40) NOT NULL,\n  \"title\" text DEFAULT 'untitled',\n  \"active\" boolean DEFAULT TRUE NOT NULL,\n  \"price\" numeric(10,2),\n  \"tags\" text[],\n  \"updated_at\" timestamp with time zone DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\")\n)",
+      "CREATE UNIQUE INDEX IF NOT EXISTS \"product_sku_key\" ON \"shop\".\"product\" (\"sku\")"
+    ]
+  },
+  {
+    "source": "oracle",
+    "target": "sqlserver",
+    "statements": [
+      "IF SCHEMA_ID('PANDORA') IS NULL EXEC(N'CREATE SCHEMA [PANDORA]')",
+      "IF OBJECT_ID(N'[PANDORA].[PM_PROBRAND]', N'U') IS NULL\nCREATE TABLE [PANDORA].[PM_PROBRAND] (\n  [BRAND_ID] BIGINT NOT NULL,\n  [BRAND_CODE] VARCHAR(20) NOT NULL,\n  [BRAND_NAME] VARCHAR(200),\n  [PRICE] DECIMAL(12,2) DEFAULT 0,\n  [QTY] DECIMAL,\n  [CREATED_AT] DATETIME2 DEFAULT CURRENT_TIMESTAMP,\n  [NOTE] NVARCHAR(MAX) DEFAULT 'n/a',\n  PRIMARY KEY ([BRAND_ID])\n)",
+      "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UQ_PM_PROBRAND_CODE' AND object_id = OBJECT_ID(N'[PANDORA].[PM_PROBRAND]'))\nCREATE UNIQUE INDEX [UQ_PM_PROBRAND_CODE] ON [PANDORA].[PM_PROBRAND] ([BRAND_CODE])",
+      "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'IX_PM_PROBRAND_NAME_PRICE' AND object_id = OBJECT_ID(N'[PANDORA].[PM_PROBRAND]'))\nCREATE INDEX [IX_PM_PROBRAND_NAME_PRICE] ON [PANDORA].[PM_PROBRAND] ([BRAND_NAME], [PRICE] DESC)"
+    ]
+  },
+  {
+    "source": "postgres",
+    "target": "sqlserver",
+    "statements": [
+      "IF SCHEMA_ID('shop') IS NULL EXEC(N'CREATE SCHEMA [shop]')",
+      "IF OBJECT_ID(N'[shop].[product]', N'U') IS NULL\nCREATE TABLE [shop].[product] (\n  [id] BIGINT NOT NULL,\n  [sku] VARCHAR(40) NOT NULL,\n  [title] NVARCHAR(MAX) DEFAULT 'untitled',\n  [active] BIT DEFAULT 1 NOT NULL,\n  [price] DECIMAL(10,2),\n  [tags] text[],\n  [updated_at] DATETIMEOFFSET DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY ([id])\n)",
+      "IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'product_sku_key' AND object_id = OBJECT_ID(N'[shop].[product]'))\nCREATE UNIQUE INDEX [product_sku_key] ON [shop].[product] ([sku])"
+    ]
+  },
+  {
+    "source": "oracle",
+    "target": "mysql",
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS `PANDORA`.`PM_PROBRAND` (\n  `BRAND_ID` BIGINT NOT NULL,\n  `BRAND_CODE` VARCHAR(20) NOT NULL,\n  `BRAND_NAME` VARCHAR(200),\n  `PRICE` DECIMAL(12,2) DEFAULT 0,\n  `QTY` DECIMAL,\n  `CREATED_AT` DATETIME DEFAULT CURRENT_TIMESTAMP,\n  `NOTE` LONGTEXT DEFAULT 'n/a',\n  PRIMARY KEY (`BRAND_ID`),\n  UNIQUE KEY `UQ_PM_PROBRAND_CODE` (`BRAND_CODE`),\n  KEY `IX_PM_PROBRAND_NAME_PRICE` (`BRAND_NAME`, `PRICE` DESC)\n)"
+    ]
+  },
+  {
+    "source": "postgres",
+    "target": "mysql",
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS `shop`.`product` (\n  `id` BIGINT NOT NULL,\n  `sku` VARCHAR(40) NOT NULL,\n  `title` LONGTEXT DEFAULT 'untitled',\n  `active` TINYINT(1) DEFAULT TRUE NOT NULL,\n  `price` DECIMAL(10,2),\n  `tags` text[],\n  `updated_at` DATETIME DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `product_sku_key` (`sku`)\n)"
+    ]
+  },
+  {
+    "source": "oracle",
+    "target": "oracle",
+    "statements": [
+      "BEGIN\n  EXECUTE IMMEDIATE 'CREATE TABLE \"PANDORA\".\"PM_PROBRAND\" (\n  \"BRAND_ID\" NUMBER(10) NOT NULL,\n  \"BRAND_CODE\" VARCHAR2(20) NOT NULL,\n  \"BRAND_NAME\" NVARCHAR2(200),\n  \"PRICE\" NUMBER(12,2) DEFAULT 0,\n  \"QTY\" NUMBER,\n  \"CREATED_AT\" DATE DEFAULT CURRENT_TIMESTAMP,\n  \"NOTE\" CLOB DEFAULT ''n/a'',\n  PRIMARY KEY (\"BRAND_ID\")\n)';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955) THEN RAISE; END IF;\nEND;",
+      "BEGIN\n  EXECUTE IMMEDIATE 'CREATE UNIQUE INDEX \"UQ_PM_PROBRAND_CODE\" ON \"PANDORA\".\"PM_PROBRAND\" (\"BRAND_CODE\")';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955, -1408) THEN RAISE; END IF;\nEND;",
+      "BEGIN\n  EXECUTE IMMEDIATE 'CREATE INDEX \"IX_PM_PROBRAND_NAME_PRICE\" ON \"PANDORA\".\"PM_PROBRAND\" (\"BRAND_NAME\", \"PRICE\" DESC)';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955, -1408) THEN RAISE; END IF;\nEND;"
+    ]
+  },
+  {
+    "source": "postgres",
+    "target": "oracle",
+    "statements": [
+      "BEGIN\n  EXECUTE IMMEDIATE 'CREATE TABLE \"shop\".\"product\" (\n  \"id\" NUMBER(19) NOT NULL,\n  \"sku\" VARCHAR2(40 CHAR) NOT NULL,\n  \"title\" CLOB DEFAULT ''untitled'',\n  \"active\" NUMBER(1) DEFAULT 1 NOT NULL,\n  \"price\" NUMBER(10,2),\n  \"tags\" text[],\n  \"updated_at\" TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,\n  PRIMARY KEY (\"id\")\n)';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955) THEN RAISE; END IF;\nEND;",
+      "BEGIN\n  EXECUTE IMMEDIATE 'CREATE UNIQUE INDEX \"product_sku_key\" ON \"shop\".\"product\" (\"sku\")';\nEXCEPTION\n  WHEN OTHERS THEN\n    IF SQLCODE NOT IN (-955, -1408) THEN RAISE; END IF;\nEND;"
+    ]
+  }
+]

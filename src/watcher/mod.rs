@@ -1,8 +1,11 @@
 //! Watcher — poll Connect state, match rules, notify.
 
+mod auto_recover;
 mod diff;
 mod dispatch;
-mod rules;
+mod poll_audit;
+pub(crate) mod redis_supervisor;
+pub(crate) mod rules;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,6 +43,17 @@ pub fn spawn_refresh_scheduler(state: Arc<AppState>) -> tokio::task::JoinHandle<
     tokio::spawn(run_refresh_loop(state))
 }
 
+/// Background job: alert on stopped real-time Redis syncs and restart them per profile policy.
+pub fn spawn_redis_supervisor(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    redis_supervisor::spawn(state)
+}
+
+pub fn spawn_poll_audit(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    poll_audit::spawn_poll_audit(state)
+}
+
+pub use poll_audit::{PollAuditClock, PollAuditOffsets};
+
 async fn run_refresh_loop(state: Arc<AppState>) {
     let mut ticker = tokio::time::interval(Duration::from_secs(60));
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -56,11 +70,18 @@ async fn run_refresh_loop(state: Arc<AppState>) {
 /// Using the persisted history instead of in-memory state means a restart does not
 /// trigger an immediate extra refresh.
 fn minutes_since_last_refresh(history: &[crate::models::HistoryItem]) -> Option<i64> {
+    last_full_refresh_at(history).map(|at| (chrono::Utc::now() - at).num_minutes())
+}
+
+/// Timestamp of the last completed full refresh (resync) in a pipeline's history.
+pub fn last_full_refresh_at(
+    history: &[crate::models::HistoryItem],
+) -> Option<chrono::DateTime<chrono::Utc>> {
     history
         .iter()
         .rev()
         .find(|item| item.event == REFRESH_EVENT)
-        .map(|item| (chrono::Utc::now() - item.timestamp).num_minutes())
+        .map(|item| item.timestamp)
 }
 
 const REFRESH_EVENT: &str = "profile_resynced";
@@ -82,7 +103,7 @@ async fn refresh_tick(state: &AppState) -> Result<(), AppError> {
             continue;
         }
         let mut profile = profile;
-        match crate::reconcile::reconcile_resync(state, &mut profile, true).await {
+        match crate::reconcile::reconcile_resync(state, &mut profile, true, None).await {
             Ok(()) => {
                 state.profiles.upsert(&profile).await?;
                 tracing::info!(
@@ -197,24 +218,43 @@ async fn tick(state: &AppState) -> Result<(), AppError> {
     .await?;
     let next = parse_connector_list(&v);
     let prev = state.connector_snapshots.read().await.clone();
+    // Restart tasks that died because something was briefly unreachable.
+    auto_recover::recover(state, &next).await;
+
+    let rules_owned = rules::load_enabled_rules(state).await?;
+    let failed: Vec<(String, Vec<String>)> = next
+        .values()
+        .filter(|s| s.state == "FAILED")
+        .map(|s| {
+            let errors = s
+                .task_errors
+                .iter()
+                .map(|te| format!("Task {}: {}", te.task_id, te.trace))
+                .collect();
+            (s.name.clone(), errors)
+        })
+        .collect();
+    crate::notify::check_failed_for(state, &rules_owned, &failed).await;
 
     if prev.is_empty() && !next.is_empty() {
         *state.connector_snapshots.write().await = next;
-        check_dlq_growth(state).await?;
+        check_dlq_growth(state, &rules_owned).await?;
         return Ok(());
     }
 
     let transitions = diff::diff_transitions(&prev, &next);
-    let rules_owned = rules::load_enabled_rules(state).await?;
     for t in transitions {
         handle_transition(state, &t, rules_owned.as_slice()).await;
     }
     *state.connector_snapshots.write().await = next;
-    check_dlq_growth(state).await?;
+    check_dlq_growth(state, &rules_owned).await?;
     Ok(())
 }
 
-async fn check_dlq_growth(state: &AppState) -> Result<(), AppError> {
+async fn check_dlq_growth(
+    state: &AppState,
+    rules_owned: &[crate::models::AlertRule],
+) -> Result<(), AppError> {
     let statuses = crate::kafka_topics::load_profile_dlq_statuses(state).await?;
     let mut increases = Vec::new();
     {
@@ -247,6 +287,28 @@ async fn check_dlq_growth(state: &AppState) -> Result<(), AppError> {
         if let Ok(json) = serde_json::to_string(&payload) {
             let _ = state.alerts_tx.send(json);
         }
+        let matched = rules::rules_for(rules_owned, "dlq_growth", &topic);
+        if !matched.is_empty() {
+            let ev = crate::notify::render::NotificationEvent {
+                condition: "dlq_growth".into(),
+                severity: crate::notify::render::Severity::Warning,
+                title: format!("Dead-letter queue growing: {topic}"),
+                summary: format!(
+                    "{} new record(s) (high watermark {old} → {current})",
+                    current - old
+                ),
+                subject: topic.clone(),
+                subject_kind: "topic".into(),
+                from: Some(old.to_string()),
+                to: current.to_string(),
+                errors: vec![],
+                ts: chrono::Utc::now(),
+                rule: None,
+                link: crate::notify::link(state, "/topics"),
+                test: false,
+            };
+            crate::notify::fanout(state, &matched, ev).await;
+        }
         tracing::warn!(
             target = "cdc_dlq_watcher",
             topic,
@@ -255,6 +317,20 @@ async fn check_dlq_growth(state: &AppState) -> Result<(), AppError> {
             messages = messages_count,
             "DLQ high-watermark increased"
         );
+        crate::audit::emit_system(
+            state,
+            "sync.dlq_growth",
+            "failure",
+            serde_json::json!({
+                "topic": topic,
+                "previous_high_watermark": old,
+                "high_watermark": current,
+                "messages_count": messages_count,
+            }),
+            None,
+            None,
+        )
+        .await;
     }
     Ok(())
 }
