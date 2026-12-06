@@ -30,25 +30,27 @@ Compose project name is **`cdc-stack`** (required for orchestrator engine lifecy
 
 ## Where the Docker files live
 
-Everything Docker-only sits under `docker/`:
+Everything Docker-only sits under `docker/`, and that folder is **local development only**.
+Production is deployed from the deployments repository (`cdc-orchestrator/`), pull-only from
+Woodpecker images — see ADR 0023.
 
 | Path | Role |
 |------|------|
-| `docker/docker-compose.yaml` | The stack definition |
-| `docker/.env` | Live config — gitignored, created from `.env.example` on first install |
-| `docker/.env.example` | Template |
-| `docker/Dockerfile` | Orchestrator image (build context is the repo root) |
-| `docker/connect/` | Custom Debezium Connect image (Avro converter + vendored JDBC source) |
+| `docker/dev/docker-compose.yaml` | The dev stack (production shape + `build:` + demo/lake/pgvector services) |
+| `docker/dev/docker-compose.ops.yaml`, `.olake.yaml` | Overlays, switched by `CDC_OVERLAYS` (`ops` = ksqlDB + Kafbat, `olake`) |
+| `docker/dev/env/dev.env` | Non-secret settings — committed, passed as `--env-file` |
+| `docker/dev/secrets/dev/<name>` | Compose secret files — untracked, created by `docker/dev/secrets.sh` |
+| `docker/dev/bin/with-secrets.sh` | Exports `/run/secrets/*` as env, then execs the image's command (same as production) |
+| `docker/dev/deploy.sh` | Build + ordered rollout; `apps`, `check`, `down`, or any compose command |
+| `docker/dev/config/`, `docker/dev/init/` | Vector config; demo Postgres bootstrap (`/docker-entrypoint-initdb.d`) |
+| `docker/dev/start.sh` | Native cargo run against the stack's infra (`./start.sh`) |
+| `docker/Dockerfile`, `docker/connect/`, `docker/<sidecar>/` | Image sources (CI builds the same paths) |
 | `kafka-connect-jdbc/` | Vendored Confluent JDBC source fork (10.9.7 + Oracle timezone patch); compiled by the Connect image |
-| `docker/config/` | Files mounted into containers (`vector.toml`) |
-| `docker/init/` | Demo Postgres bootstrap (`/docker-entrypoint-initdb.d`) |
-| `docker/install.sh`, `docker/start.sh`, `docker/redeploy.sh` | Real scripts; `./install.sh` etc. at the root are thin wrappers |
 
-`.env` lives **next to** `docker-compose.yaml`, so Compose loads it automatically —
-no `--env-file` needed. Only `.env_local` stays at the repo root, since it is used
-solely by local cargo runs.
+`./install.sh`, `./redeploy.sh` and `./start.sh` at the root are thin wrappers. `.env_local` at
+the repo root is used only by local cargo runs.
 
-See [`docker/README.md`](docker/README.md) for the full layout and path conventions.
+See [`docker/README.md`](docker/README.md) for the full layout and what dev keeps identical to production.
 
 ## Serialization (Avro default)
 
@@ -58,7 +60,7 @@ Existing pipelines keep their previous converter until you **Enable / Start / Re
 
 ## ksqlDB
 
-`cdc-ksqldb` listens on host `28088`. The native UI **KSQL DB** page talks to it through the orchestrator (`ORCH_KSQL_URL=http://cdc-ksqldb:8088`). The feature is **off by default** (`ORCH_KSQL_ENABLED=false`): the API refuses KSQL calls and the UI hides the page. Set `ORCH_KSQL_ENABLED=true` and restart the orchestrator to turn it on (`install.sh --no-ops` skips the ksqlDB container when you don't need it). Default value format is **Avro**. Example:
+`cdc-ksqldb` listens on host `28088`. The native UI **KSQL DB** page talks to it through the orchestrator (`ORCH_KSQL_URL=http://cdc-ksqldb:8088`). The feature is **off by default** (`ORCH_KSQL_ENABLED=false`): the API refuses KSQL calls and the UI hides the page. Set `ORCH_KSQL_ENABLED=true` and restart the orchestrator to turn it on (ksqlDB and Kafbat run only with `CDC_OVERLAYS=ops`). Default value format is **Avro**. Example:
 
 ```sql
 -- After a pipeline is running with Avro (Enable / Start / Restart)
@@ -77,62 +79,35 @@ Existing JSON connectors need a restart before Avro `CREATE STREAM` can infer co
 ## Quick install
 
 ```bash
-cd hyper-cdc-orchestrator
-# install.sh creates docker/.env from docker/.env.example on first run;
-# copy it up front if you want to edit secrets first.
-cp docker/.env.example docker/.env
-# ORCH_API_TOKEN is generated into docker/.env if missing (see ADR 0002);
-# set your own first if host-side clients already use one.
-./install.sh
+cd cdc-orchestrator
+./install.sh        # docker/dev/secrets.sh (creates missing secrets), then docker/dev/deploy.sh
 ```
 
-With demo Postgres source **and** target:
+`secrets.sh` generates every token and key into `docker/dev/secrets/dev/`. Fill the ones
+provided by other systems by hand: `sso_app_secret` (for `AUTH_MODE=sso`) and `o2_password`
+(cdc-vector → OpenObserve, profile `agent`). The orchestrator API then requires
+`docker/dev/secrets/dev/orch_api_token` as a Bearer token.
 
-```bash
-./install.sh --demo
-```
+Options are settings in `docker/dev/env/dev.env`; change one, then run `docker/dev/deploy.sh` again:
 
-With a MinIO datalake warehouse (Iceberg/Parquet landing):
-
-```bash
-./install.sh --demo --lake
-```
+| Want | Set |
+|------|-----|
+| Demo Postgres source + target | `COMPOSE_PROFILES` contains `demo` (default) |
+| MinIO datalake warehouse (Iceberg/Parquet landing) | add `lake` to `COMPOSE_PROFILES` |
+| MCP gateway + Vector log shipping | add `agent` to `COMPOSE_PROFILES` (default) |
+| AI vector sync | `VECTORSYNC_ENABLED=true` (`VECTORSYNC_DEMO`, `VECTORSYNC_DOCLING`) |
+| ksqlDB + Kafbat | `CDC_OVERLAYS=ops` |
+| OLake | `CDC_OVERLAYS=olake` (or `ops,olake`) |
 
 Create a lake pipeline after the stack is up (`pattern=source_to_lake`, endpoint `http://cdc-lake:9000`, bucket `lake`). See [compendium Ch.12](docs/architecture/hyper-cdc-orchestrator-design.html#datalake).
 
-With Vector + demo:
+## Day-to-day
 
 ```bash
-./install.sh --demo --vector
-```
-
-With MCP (in-tree crate `mcp/`):
-
-```bash
-./install.sh --mcp
-```
-
-With native Level-3 web UI:
-
-```bash
-./install.sh --native-ui
-```
-
-## Manual compose
-
-```bash
-cd docker
-cp .env.example .env
-docker compose up -d --build
-
-# optional profiles
-docker compose --profile demo --profile vector up -d --build
-```
-
-Or from the repo root, without changing directory:
-
-```bash
-docker compose -f docker/docker-compose.yaml up -d --build
+./redeploy.sh                     # rebuild + recreate jdbc-admin, sshtunnel, orchestrator, UI
+docker/dev/deploy.sh              # full build + ordered rollout
+docker/dev/deploy.sh check        # secrets + compose config, no changes
+docker/dev/deploy.sh logs -f cdc-orchestrator   # any other argument goes to docker compose
 ```
 
 ## Verify
@@ -140,20 +115,20 @@ docker compose -f docker/docker-compose.yaml up -d --build
 ```bash
 curl -s http://127.0.0.1:9788/health
 curl -s http://127.0.0.1:28083/ | head
-curl -s http://127.0.0.1:9788/cdc/capability   # needs Bearer if token set
+TOKEN="$(cat docker/dev/secrets/dev/orch_api_token)"
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9788/cdc/capability
 
-ORCH_BASE_URL=http://127.0.0.1:9788 \
-ORCH_API_TOKEN="$ORCH_API_TOKEN" \
-./scripts/soak-test.sh
+ORCH_BASE_URL=http://127.0.0.1:9788 ORCH_API_TOKEN="$TOKEN" ./scripts/soak-test.sh
 ```
 
 ## Wire WebUI
 
-In Hyper CDC WebUI (`cdc-native-ui`) `.env` / compose:
+The compose stack wires `cdc-native-ui` for you (`ORCHESTRATOR_URL=http://cdc-orchestrator:9788`,
+token from the `orch_api_token` secret). For a UI run outside compose:
 
 ```bash
 ORCHESTRATOR_URL=http://127.0.0.1:9788
-ORCHESTRATOR_TOKEN=<same as ORCH_API_TOKEN>
+ORCHESTRATOR_TOKEN="$(cat docker/dev/secrets/dev/orch_api_token)"
 ```
 
 Open CDC WebUI → **CDC** nav.
@@ -162,11 +137,8 @@ Open CDC WebUI → **CDC** nav.
 
 Uses in-tree `mcp/`. Local prompting needs writes:
 
-```bash
-# .env
-ALLOW_WRITE_TOOLS=true
-./install.sh --mcp --demo
-```
+`docker/dev/env/dev.env` already sets `COMPOSE_PROFILES=agent,demo` and `ALLOW_WRITE_TOOLS=true`
+(production: `false`).
 
 Add to `~/.cursor/mcp.json` or project `.cursor/mcp.json`:
 
@@ -183,7 +155,7 @@ Add to `~/.cursor/mcp.json` or project `.cursor/mcp.json`:
 }
 ```
 
-Use the same bearer as `MCP_BEARER_TOKEN`. Full guide: [compendium Ch.15](docs/architecture/hyper-cdc-orchestrator-design.html#mcp).
+Use the value of `docker/dev/secrets/dev/mcp_bearer_token` (or a key from `mcp_client_keys`). Full guide: [compendium Ch.15](docs/architecture/hyper-cdc-orchestrator-design.html#mcp).
 
 Then prompt: CDC status, captured tables, topic records, or “create a pipeline for schema bookings and start it.”
 
@@ -193,51 +165,38 @@ Then prompt: CDC status, captured tables, topic records, or “create a pipeline
 Use your own Kafbat fork image for `cdc-admin`:
 
 ```bash
-# .env
+# docker/dev/env/dev.env (with CDC_OVERLAYS=ops)
 CDC_ADMIN_IMAGE=ghcr.io/<your-org>/kafka-ui:ux-v1
 ```
 
-Deploy / refresh:
+Deploy / refresh, then check the running image:
 
 ```bash
-cd docker && docker compose up -d
-```
-
-Verify running image:
-
-```bash
-cd docker && docker compose ps --format json | jq -r '.[] | select(.Service=="cdc-admin") | .Image'
+docker/dev/deploy.sh
+docker inspect -f '{{.Config.Image}}' cdc-admin
 ```
 
 Full fork workflow: [compendium Ch.14](docs/architecture/hyper-cdc-orchestrator-design.html#webui)
 
 ## Production (single host)
 
-```bash
-# .env
-# Production | Maintenance | Enhanced. Production requires the token + rqlite below (no ribbon);
-# Maintenance / Enhanced show an amber / violet corner ribbon — set ORCH_REQUIRE_* explicitly there.
-APP_MODE=Production
-ORCH_API_TOKEN=<random ≥24 chars>
-# Encrypts notification channel secrets; keep stable and back up (ADR 0015)
-ORCH_SECRET_KEY=<openssl rand -base64 32>
-ORCH_RQLITE_URL=http://cdc-rqlite:4001
-ORCH_JDBC_ADMIN_URL=http://cdc-jdbc-admin:8084
-HYPER_CDC_ORCHESTRATOR_BIND=127.0.0.1
-```
-
-See [compendium Ch.18](docs/architecture/hyper-cdc-orchestrator-design.html#security).
+Production is not deployed from this repository. Use the deployments repository
+(`cdc-orchestrator/`): `env/production.env` for settings, `./secrets.sh` for the
+`secrets/production/` files, then `./deploy.sh` (pull-only, digest-pinned Woodpecker images,
+ordered rollout with health gates, rollback). It runs with `APP_MODE=Production`, which requires
+the API token and rqlite persistence. See ADR 0023 and
+[compendium Ch.18](docs/architecture/hyper-cdc-orchestrator-design.html#security).
 
 ## Demo source → target (optional)
 
-`--demo` starts two Postgres `demo` databases (user/password `demo` / `demo`). Source loads `samples/demo-{3m,6m,1y,2y}.sql.gz` (default `3m`). Target is an empty `demo` database for CDC to fill.
+Profile `demo` starts two Postgres `demo` databases (user/password `demo` / `demo`). Source loads `samples/demo-{3m,6m,1y,2y}.sql.gz` (default `3m`). Target is an empty `demo` database for CDC to fill.
 
 | Role | In-compose hostname | Host (from laptop) |
 |------|---------------------|--------------------|
 | Source | `cdc-postgres-source:5432` / db `demo` | `127.0.0.1:25432` |
 | Target | `cdc-postgres-target:5432` / db `demo` | `127.0.0.1:25433` |
 
-Pick a dump size in `.env` **before the first start** (init runs only on an empty volume):
+Pick a dump size in `docker/dev/env/dev.env` **before the first start** (init runs only on an empty volume):
 
 ```bash
 CDC_DEMO_DUMP_SIZE=3m   # or 6m, 1y, 2y
@@ -246,11 +205,9 @@ CDC_DEMO_DUMP_SIZE=3m   # or 6m, 1y, 2y
 To reload the **source** dump after a previous demo volume:
 
 ```bash
-cd docker
-docker compose --profile demo stop cdc-postgres-source
-docker compose --profile demo rm -f cdc-postgres-source
+docker/dev/deploy.sh rm -sf cdc-postgres-source
 docker volume rm cdc-stack_cdc-postgres-data
-docker compose --profile demo up -d cdc-postgres-source
+docker/dev/deploy.sh up -d cdc-postgres-source
 ```
 
 Source connector:
@@ -303,18 +260,18 @@ Or use the native UI wizard / orchestrator connector templates (`postgres-source
 ## Stop / reset
 
 ```bash
-cd docker
-docker compose down
-# wipe volumes (destroys Kafka/Redis/Postgres data)
-docker compose down -v
+docker/dev/deploy.sh down          # remove every container; volumes stay
+# wipe volumes too (destroys Kafka/Redis/rqlite/Postgres data)
+docker/dev/deploy.sh down -v
 ```
 
 ## Troubleshooting
 
 | Symptom | Check |
 |---------|--------|
-| Orchestrator unhealthy | `cd docker && docker compose logs cdc-orchestrator` |
-| Connect 502 from API | `cd docker && docker compose logs cdc-connect`; wait for health |
+| Orchestrator unhealthy | `docker/dev/deploy.sh logs cdc-orchestrator` |
+| Connect 502 from API | `docker/dev/deploy.sh logs cdc-connect`; wait for health |
 | Engine status empty | Confirm project name `cdc-stack` and container names |
-| Prod won't start | Token ≥24 chars + `ORCH_RQLITE_URL` required |
-| MCP build fails | Confirm `mcp/` is present, or omit `--mcp` |
+| 401 from the API | Send `Authorization: Bearer $(cat docker/dev/secrets/dev/orch_api_token)` |
+| Container exits at start | `docker/dev/deploy.sh check` — a missing secret file stops compose |
+| MCP build fails | Confirm `mcp/` is present, or drop `agent` from `COMPOSE_PROFILES` |

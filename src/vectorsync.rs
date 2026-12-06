@@ -30,7 +30,7 @@ use hyper_cdc_orchestrator::persist::{RqliteClient, KIND_VECTORSYNC};
 
 pub const PROVIDERS: [&str; 3] = ["ollama", "openai", "hash"];
 const DISABLED: &str =
-    "AI vector sync is turned off. Set VECTORSYNC_ENABLED=true in docker/.env and redeploy.";
+    "AI vector sync is turned off. Set VECTORSYNC_ENABLED=true in the stack's env file and redeploy.";
 
 // ── switch + sidecar access ─────────────────────────────────────────────────────────────
 

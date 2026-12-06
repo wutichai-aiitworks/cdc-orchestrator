@@ -29,7 +29,7 @@ Runs on push / manual (not `main`) and on `v*` tags.
 
 The same string is baked into `cdc-webui` as `APP_VERSION` (`--build-arg`) and shown
 under the sign-in form when `AUTH_MODE=local`, so the login page names the exact
-image tag. Local builds through `docker/compose.inc.sh` derive it from git with the
+image tag. Local builds through `docker/dev/deploy.sh` derive it from git with the
 same rule (override with `CDC_APP_VERSION`); a plain `docker build` shows `dev`.
 
 `latest` moves **only on `v*` tags** and only **after all twelve images built**, by
@@ -97,8 +97,9 @@ CDC_PGCOPY_IMAGE=<ns>/cdc-pgcopydb:v1.2.3@sha256:…
 
 The file is printed in the step log and attached to the Discord message. To deploy a
 release, copy it to the production host and run
-`docker/production/deploy.sh up --images images-<version>.env` (pull-only stack,
-ordered rollout with health gates, rollback history; see `docker/production/README.md`).
+`./deploy.sh --images images-<version>.env` in the deployments repository's
+`cdc-orchestrator/` folder (pull-only stack, ordered rollout with health gates, rollback
+history; see its README).
 
 ## Images
 
@@ -125,7 +126,7 @@ The orchestrator image needs the repo root as its context because `docker/Docker
 copies `Cargo.toml`, `Cargo.lock`, `build.rs`, `proto/`, and `src/`. The Connect image
 also uses the repo root so it can compile the vendored `kafka-connect-jdbc/` fork.
 The `common` named context mirrors `additional_contexts` in
-`docker/docker-compose.sidecars.yaml`. Keep the two in sync.
+`docker/dev/docker-compose.yaml`. Keep the two in sync.
 
 `PG_MAJOR=18` matches the compose default. `pg_dump` must be at least the newest source
 server's major version, so bump it here and in compose together.

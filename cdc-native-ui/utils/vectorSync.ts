@@ -103,7 +103,7 @@ export const emptyVsDraft = (): VsDraft => ({
   pk_fields: [],
 })
 
-/** Demo store started with VECTORSYNC_DEMO=true (docker-compose.sidecars.yaml). */
+/** Demo store started with VECTORSYNC_DEMO=true (docker/dev/docker-compose.yaml, dev only). */
 export const DEMO_TARGET = { host: "cdc-pgvector", port: "5432", database: "vector", username: "vector", password: "vector", sslmode: "" }
 
 // ── templates (Python string.Template rules, same as src/vectorsync.rs) ─────────────────

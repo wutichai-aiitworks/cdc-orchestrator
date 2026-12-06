@@ -1,9 +1,8 @@
 # ksqlDB + Kafbat UI (optional overlay — not required for CDC replica pipelines).
 #
-# Usage (from docker/):
-#   docker compose -f docker-compose.yaml -f docker-compose.ops.yaml up -d
-#
-# install.sh includes this overlay by default; use install.sh --core to omit.
+# Enable with CDC_OVERLAYS=ops in env/dev.env; docker/dev/deploy.sh adds this file and starts both
+# services after the core — the same overlay as production. Ports bind to CDC_OPS_BIND
+# (default loopback): Kafbat runs with AUTH_TYPE=disabled.
 
 services:
   cdc-ksqldb:
@@ -14,7 +13,7 @@ services:
       cdc-message:
         condition: service_healthy
     ports:
-      - "${CDC_KSQL_HOST_PORT:-28088}:8088"
+      - "${CDC_OPS_BIND:-127.0.0.1}:${CDC_KSQL_HOST_PORT:-28088}:8088"
     environment:
       KSQL_BOOTSTRAP_SERVERS: cdc-message:9092
       KSQL_LISTENERS: http://0.0.0.0:8088
@@ -55,7 +54,7 @@ services:
       cdc-connect:
         condition: service_healthy
     ports:
-      - "${CDC_ADMIN_HOST_PORT:-28080}:8080"
+      - "${CDC_OPS_BIND:-127.0.0.1}:${CDC_ADMIN_HOST_PORT:-28080}:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: cdc-message:9092

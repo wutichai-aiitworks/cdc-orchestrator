@@ -8,10 +8,13 @@ Instructions for AI coding agents working with the CDC control plane.
 2. **Prefer MCP over WebUI** when `mcp-cdc` is running (`http://127.0.0.1:8410/mcp`). Use tools for status, tables, records, and pipeline create/start.
 3. **Prompt-friendly create:** `cdc_pipeline_create` (host/db/user/pass/schemas/tables). Default pattern is **`source_to_target`** (database replica). Avoid raw profile JSON unless the user supplies it.
 4. **Writes** need `ALLOW_WRITE_TOOLS=true` on `mcp-cdc` and a write-scoped client key (`MCP_CLIENT_KEYS`, ADR 0008). Keep writes off in shared/prod unless needed. Copy & Sync: `cdc_pg_copy_create` saves only; `cdc_copy_run` starts.
-5. **Docker assets live in `docker/`** (`docker-compose.yaml`, `Dockerfile`, `connect/`,
- mounted `config/`, Postgres `init/`, `.env` / `.env.example`, install/dev scripts).
- Run compose from that directory (`cd docker && docker compose ...`) so `.env` loads
- automatically. Relative paths resolve against `docker/`, so the repo root is `..`.
+5. **`docker/` is local development only** (ADR 0023). The stack is `docker/dev/`: settings in
+ `env/dev.env` (committed), secrets in `secrets/dev/<name>` (untracked, `docker/dev/secrets.sh`),
+ exported by `bin/with-secrets.sh` — the same names, path and rollout as production. Run it with
+ `docker/dev/deploy.sh` (`apps` = fast path, `check`, `down`, or any compose command); never plain
+ `docker compose` from `docker/`. Production lives in the deployments repo (`cdc-orchestrator/`):
+ a compose/secret/env change there needs the matching change in `docker/dev/` and vice versa.
+ Image sources stay in `docker/` (`Dockerfile`, `connect/`, sidecars; CI builds those paths).
  Only `.env_local` stays at the repo root (cargo-only). The JDBC source connector
  fork lives at repo-root `kafka-connect-jdbc/` (Connect image compiles it).
 
@@ -29,8 +32,9 @@ Instructions for AI coding agents working with the CDC control plane.
 | `.cursor/rules/rust-patterns.mdc` | Rust conventions auto-loaded when editing `src/**/*.rs` or `mcp/src/**/*.rs` |
 | `docs/openapi.yaml` | Full `/cdc/*` API |
 | `mcp/README.md` | MCP crate / tool list |
-| `INSTALL.md` | Compose install (`--mcp --demo`) + `docker/` layout |
-| `docker/production/README.md` | Production deploy: pull-only stack from Woodpecker images (`images.env`), `.env` reference, `deploy.sh up/rollback` |
+| `INSTALL.md` | Dev install (`./install.sh`) + `docker/` layout |
+| `docker/README.md` | Local dev stack (`docker/dev/`): env file + Compose secrets mirroring production, `deploy.sh up/apps/check/down` |
+| deployments repo `cdc-orchestrator/` | **Production** deploy (not in this repo, ADR 0023): pull-only Woodpecker images, `env/production.env`, `secrets.sh`, `deploy.sh` / rollback |
 | `.woodpecker/README.md` | CI workflows, published images, required secrets |
 | `docs/adr/0004-incremental-rolling-window-and-initial-load.md` | Incremental per-table poll strategy (rolling window / full copy), streaming initial load, why not COALESCE/triggers |
 | `docs/adr/0007-rsync-file-sync-sidecar.md` | File sync (rsync over SSH): direct via forwarded key, relay fallback, host-key pinning, macOS rsync detection |
@@ -68,7 +72,7 @@ Source `cdc-postgres-source`, target `cdc-postgres-target`, db/user/pass `demo`,
 2. **Auth modes:** `AUTH_MODE = none | local | sso`. `local` = env-only `ADMIN_USERNAME` / `ADMIN_PASSWORD` (default `admin` / `admin`). Decisions and rejected options live in ADR 0002 — don't re-propose forced password change, hashing, or public exposure unless the deployment model changes.
 3. **Break-glass admin (`127.0.0.1:4321`):** second process in the `cdc-native-ui` container (`start-ui.mjs`, `ADMIN_PORT=3001`), `AUTH_MODE=local` fixed, loopback only, own cookie `cdc-admin-session`. Use when SSO is down; remote via `ssh -L 4321:127.0.0.1:4321`. Never publish it on `0.0.0.0` (ADR 0002 amendment).
 3a. **Threat model:** internal/VPN, single operator, direct `:4320`. Lockout keys on socket IP; `TRUST_PROXY=true` only behind a proxy that overwrites `X-Forwarded-For`.
-4. **Orchestrator token:** `docker/install.sh` generates `ORCH_API_TOKEN` into `docker/.env` if missing. Host-side callers of `:9788` need `Authorization: Bearer $ORCH_API_TOKEN`.
+4. **Orchestrator token:** `docker/dev/secrets.sh` generates `docker/dev/secrets/dev/orch_api_token` if missing (the container gets it as `ORCH_API_TOKEN` through `bin/with-secrets.sh`). Host-side callers of `:9788` need `Authorization: Bearer $(cat docker/dev/secrets/dev/orch_api_token)`; Playwright reads it as `ORCH_TEST_TOKEN`.
 5. **UI conventions:** icons `class="h-4 w-4" :stroke-width="1.75"`; brand chips `bg-brand-500/10 text-primary`; focus `ring-1 ring-ring`; popovers teleport to body (see `AppInfoHint`, `AppUserMenu`); reuse `.icon-button`, `.avatar`, `.menu-panel`, `.menu-item`, `.auth-input`, `.btn-primary`, `.alert-*` instead of ad-hoc classes.
 6. **Verify:** `npm run build` then run `.output` with `AUTH_MODE=local node map-env.mjs ./.output/server/index.mjs` and exercise `/api/auth/login`, `/api/auth/me`, `/api/auth/logout`. Don't commit unless asked.
 6a. **List → detail pages:** a row/card opens a detail *page* via the URL (`/pipelines?pipeline=<id>`), not a panel under the list. Pages add trailing breadcrumb crumbs with `usePageCrumbs()` (clear on unmount); menu crumbs in the top bar link to the page's landing view and fire `useNavReselect` on same-path clicks. Client-side lists page with `components/ui/AppListPager.vue` (`v-model:page`, `v-model:page-size`).
@@ -88,15 +92,15 @@ Source `cdc-postgres-source`, target `cdc-postgres-target`, db/user/pass `demo`,
 
 | Say | Agent does |
 |-----|-----------|
-| "change admin password / username" | Set `ADMIN_PASSWORD` / `ADMIN_USERNAME` in `docker/.env`, recreate `cdc-native-ui` |
+| "change admin password / username" | Write `docker/dev/secrets/dev/admin_password` / set `ADMIN_USERNAME` in `docker/dev/env/dev.env`, then `docker/dev/deploy.sh up -d --force-recreate cdc-native-ui` |
 | "SSO is down / break-glass login" | Tunnel `ssh -L 4321:127.0.0.1:4321 <host>`, open `http://127.0.0.1:4321`, log in with `ADMIN_*`; if refused, check `docker logs cdc-native-ui \| grep '\[admin\]'` |
-| "enable local login" | Set `AUTH_MODE=local` in `docker/.env`, recreate `cdc-native-ui` |
+| "enable local login" | Set `AUTH_MODE=local` in `docker/dev/env/dev.env`, run `docker/dev/deploy.sh` |
 | "native ui behind proxy" | Set `TRUST_PROXY=true`; re-check ADR 0002 "Revisit when" |
 | "grill native ui auth" | Re-read ADR 0002, interview only on what changed since |
 | "run all tests" | `npm run check` then `npm run test:api`; report pass/fail + any `test.fail` that flipped |
 | "run e2e" | `npm run test:api:e2e`, then verify no `pw-` leftovers (profiles, connectors, slots, topics, schemas) |
 | "fix B-02" (any B-xx) | Read the register row, fix, remove its `test.fail`, run `check` + `test:api:e2e`, update register |
-| "enable / disable vector sync" | Set `VECTORSYNC_ENABLED=true` or `false` (and `VECTORSYNC_DEMO` for the demo pgvector) in `docker/.env`, run `./docker/deploy.sh` — it starts or stops `cdc-vectorsync` and the UI page follows (ADR 0018) |
-| "turn on Docling" | `VECTORSYNC_DOCLING=true` (with `VECTORSYNC_ENABLED=true`) in `docker/.env`, `./docker/deploy.sh` rebuilds `cdc-vectorsync` with Docling; then pick "Document (Docling)" per table in the sync wizard (ADR 0018 amendment) |
+| "enable / disable vector sync" | Set `VECTORSYNC_ENABLED=true` or `false` (and `VECTORSYNC_DEMO` for the demo pgvector) in `docker/dev/env/dev.env`, run `docker/dev/deploy.sh` — it starts or stops `cdc-vectorsync` and the UI page follows (ADR 0018) |
+| "turn on Docling" | `VECTORSYNC_DOCLING=true` (with `VECTORSYNC_ENABLED=true`) in `docker/dev/env/dev.env`, `docker/dev/deploy.sh` rebuilds `cdc-vectorsync` with Docling; then pick "Document (Docling)" per table in the sync wizard (ADR 0018 amendment) |
 | "is this source ready for CDC" | `POST /cdc/profiles/catalog/source/readiness` with the source config (or the wizard's Check source); add rules in `src/source_readiness.rs` with a unit test, never in jdbc-admin (ADR 0019) |
 | "what's not tested" | Read "Not covered yet" in the test plan and re-check against current routes |

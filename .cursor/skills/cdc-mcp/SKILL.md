@@ -11,7 +11,7 @@ description: >-
 
 Prefer live **hyper-cdc** MCP tools over opening kafbat-webui or inventing `/cdc/*` JSON.
 
-If MCP is not connected, tell the user to start `./install.sh --mcp --demo` and add Cursor MCP from the design compendium Ch.15 (`docs/architecture/hyper-cdc-orchestrator-design.html#mcp`).
+If MCP is not connected, tell the user to start `./install.sh` (profile `agent` in `docker/dev/env/dev.env`) and add Cursor MCP from the design compendium Ch.15 (`docs/architecture/hyper-cdc-orchestrator-design.html#mcp`).
 
 ## First tools
 

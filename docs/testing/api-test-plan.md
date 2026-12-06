@@ -16,7 +16,7 @@ Environment knobs (see `tests/api/helpers.ts`):
 | Variable | Default | Purpose |
 |---|---|---|
 | `ORCH_TEST_BASE_URL` | `http://localhost:9788` | Orchestrator |
-| `ORCH_TEST_TOKEN` | — | Bearer when `ORCH_API_TOKEN` is set (`grep ^ORCH_API_TOKEN= docker/.env`) |
+| `ORCH_TEST_TOKEN` | — | Bearer when `ORCH_API_TOKEN` is set (default: `docker/dev/secrets/dev/orch_api_token`) |
 | `ORCH_TEST_DB_HOST` | `host.docker.internal` | How the orchestrator reaches demo Postgres |
 | `ORCH_TEST_SOURCE_PORT` / `_TARGET_PORT` | `25432` / `25433` | Demo source / target |
 | `ORCH_TEST_E2E` | off | Enable pipeline-starting tests |

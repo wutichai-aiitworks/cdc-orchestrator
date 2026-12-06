@@ -1,30 +1,44 @@
 #!/usr/bin/env bash
 
-# Usage:
-#   ./start.sh                              # cargo run (env=docker/.env, then .env_local)
+# Run the orchestrator natively (cargo) against the dev stack's infra.
+#
+# Usage (from the repo root: ./start.sh is a wrapper for this file):
+#   ./start.sh                              # cargo run (env: docker/dev/env/dev.env + orch_* secrets, then .env_local)
 #   ./start.sh .env_local                   # extra env file last
 #   ./start.sh --build .env_local           # force cargo rebuild
-#   ./start.sh --build --stack .env_local   # also start Docker infra (Kafka/Connect/Redis/Kafbat)
+#   ./start.sh --build --stack .env_local   # also start Docker infra (Kafka/Connect/Redis/rqlite)
 #   ./start.sh debug .env_local
 # 
 #   log_level  — info (default) | debug | trace | warn | error
 #   env_file   — extra env file sourced last (highest priority), e.g. .env_local
 #   --build    — force cargo rebuild; with --stack also docker compose --build
-#   --stack    — start compose infra only (not the orchestrator/native-ui containers)
+#   --stack    — start compose infra only: cdc-message, cdc-connect, cdc-redis, cdc-rqlite
+#
+# Settings come from docker/dev/env/dev.env; the orchestrator's own secrets from
+# docker/dev/secrets/dev/orch_* (exported as ORCH_*: same values as the container, so the
+# API token, sidecar tokens and ORCH_SECRET_KEY match). .env_local overrides both.
 # 
 # Native UI: cd cdc-native-ui && ./start.sh --build .env_local
 
 set -euo pipefail
 
-DOCKER_DIR="$(cd "$(dirname "$0")" && pwd)"
-# The cargo workspace, target/, and .env_local live at the repo root; .env lives
-# next to docker-compose.yaml.
-DIR="$(cd "${DOCKER_DIR}/.." && pwd)"
+DEV_DIR="$(cd "$(dirname "$0")" && pwd)"
+# The cargo workspace, target/, and .env_local live at the repo root.
+DIR="$(cd "${DEV_DIR}/../.." && pwd)"
 cd "$DIR"
 
-# Compose runs from docker/ so it picks up docker/.env automatically.
 compose() {
-  (cd "$DOCKER_DIR" && source ./compose.inc.sh && docker compose "${COMPOSE_FILES[@]}" "$@")
+  (cd "$DEV_DIR" && docker compose --env-file env/dev.env -f docker-compose.yaml "$@")
+}
+
+# docker/dev/secrets/dev/orch_<name> → ORCH_<NAME> (empty files skipped, as bin/with-secrets.sh).
+load_orch_secrets() {
+  local f name
+  for f in "${DEV_DIR}"/secrets/dev/orch_*; do
+    [ -s "$f" ] || continue
+    name="$(basename "$f" | tr '[:lower:]' '[:upper:]')"
+    export "$name=$(cat "$f")"
+  done
 }
 
 load_env_file() {
@@ -45,7 +59,7 @@ load_env_file() {
 }
 
 usage() {
-  sed -n '3,15p' "$0" | sed 's/^# //'
+  sed -n '3,21p' "${DEV_DIR}/start.sh" | sed 's/^# \{0,1\}//'
 }
 
 FORCE_BUILD=0
@@ -87,7 +101,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-load_env_file "${DOCKER_DIR}/.env"
+load_env_file "${DEV_DIR}/env/dev.env"
+load_orch_secrets
 load_env_file "${DIR}/.env_local"
 if [ -n "$ENV_FILE_ARG" ]; then
   ENV_FILE="$ENV_FILE_ARG"
@@ -99,7 +114,7 @@ if [ -n "$ENV_FILE_ARG" ]; then
     echo "Warning: env file '$ENV_FILE' not found, skipping." >&2
   fi
 else
-  echo "Loaded env: docker/.env / .env_local (if present)"
+  echo "Loaded env: docker/dev/env/dev.env + secrets/dev/orch_* / .env_local (if present)"
 fi
 
 export ORCH_HOST="${ORCH_HOST:-0.0.0.0}"
@@ -122,7 +137,7 @@ if [ "$START_STACK" -eq 1 ]; then
     COMPOSE_ARGS+=(--build)
   fi
   compose "${COMPOSE_ARGS[@]}" \
-    cdc-message cdc-connect cdc-admin cdc-redis
+    cdc-message cdc-connect cdc-redis cdc-rqlite
 fi
 
 echo "Starting hyper-cdc-orchestrator on ${ORCH_HOST}:${ORCH_PORT}"
@@ -130,7 +145,7 @@ echo "Engine provider     : ${ORCH_ENGINE_PROVIDER}"
 echo "Container project   : ${ORCH_CONTAINER_PROJECT_NAME}"
 echo "Managed containers  : ${ORCH_MANAGED_CONTAINERS}"
 echo "Connect base URL    : ${ORCH_CONNECT_BASE_URL}"
-echo "Kafbat UI           : http://127.0.0.1:${CDC_ADMIN_HOST_PORT:-28080}"
+echo "Kafbat UI           : http://127.0.0.1:${CDC_ADMIN_HOST_PORT:-28080} (CDC_OVERLAYS=ops)"
 echo "Native UI           : cd cdc-native-ui && ./start.sh --build .env_local"
 echo
 

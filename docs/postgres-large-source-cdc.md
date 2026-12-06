@@ -80,7 +80,7 @@ curl -s localhost:9788/cdc/profiles/catalog/source/readiness \
 | `unknown` | The login cannot read the value. Have a DBA confirm it; this does not block `ready`. |
 
 The probes run inside `cdc-jdbc-admin` with the pipeline's own login. An old jdbc-admin image
-returns 404 on `/v1/probe`: rebuild it with `./docker/deploy.sh`.
+returns 404 on `/v1/probe`: rebuild it with `docker/dev/deploy.sh` (dev) or deploy a newer image (production).
 
 **Manual SQL** (when jdbc-admin is not available):
 

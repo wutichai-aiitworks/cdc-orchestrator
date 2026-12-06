@@ -13,17 +13,14 @@ Not for multi-tenant or multi-node HA.
 One command starts Redpanda, Debezium Connect, Kafbat, Redis, and the orchestrator:
 
 ```bash
-cp docker/.env.example docker/.env
-./install.sh --native-ui
-# optional: ./install.sh --native-ui --demo   # demo DB source :25432 + target :25433
-# optional: ./install.sh --mcp --demo         # agent MCP at :8410 (compendium Ch.15)
+./install.sh          # creates docker/dev/secrets/dev/*, then builds and starts the dev stack
+# settings: docker/dev/env/dev.env (profiles agent/demo/lake, vector sync, overlays ops/olake)
 ```
 
-Docker assets live in **[`docker/`](docker)** — `docker-compose.yaml`, `Dockerfile`,
-`connect/`, mounted `config/`, Postgres `init/`, `.env` / `.env.example`, and the
-install/dev scripts. `./install.sh` and friends at the root are thin wrappers. For
-ad-hoc compose commands, `cd docker && docker compose ...` (`.env` is loaded
-automatically because it sits next to the compose file).
+**[`docker/`](docker)** is local development only: `docker/dev/` holds the stack in the
+production shape (env file + Compose secrets + the same rollout) with images built from source.
+Production is deployed from the deployments repository (pull-only Woodpecker images; ADR 0023).
+For ad-hoc compose commands use `docker/dev/deploy.sh <args>` (e.g. `ps`, `logs -f cdc-orchestrator`).
 
 Full guide: **[INSTALL.md](INSTALL.md)**  
 Production hardening: **[compendium Ch.18](docs/architecture/hyper-cdc-orchestrator-design.html#security)**
@@ -32,26 +29,26 @@ Production hardening: **[compendium Ch.18](docs/architecture/hyper-cdc-orchestra
 |----------|-----|
 | Orchestrator health | http://127.0.0.1:9788/health |
 | Connect REST | http://127.0.0.1:28083/ |
-| Kafbat UI | http://127.0.0.1:28080 |
-| Native Level-3 UI *(optional profile)* | http://127.0.0.1:4320 |
-| Demo Postgres source *(optional `--demo`)* | `127.0.0.1:25432` (`cdc-postgres-source:5432`) |
-| Demo Postgres target *(optional `--demo`)* | `127.0.0.1:25433` (`cdc-postgres-target:5432`) |
+| Kafbat UI *(`CDC_OVERLAYS=ops`)* | http://127.0.0.1:28080 |
+| Native Level-3 UI | http://127.0.0.1:4320 |
+| Demo Postgres source *(profile `demo`)* | `127.0.0.1:25432` (`cdc-postgres-source:5432`) |
+| Demo Postgres target *(profile `demo`)* | `127.0.0.1:25433` (`cdc-postgres-target:5432`) |
 | Capability | http://127.0.0.1:9788/cdc/capability |
-| MCP gateway *(optional `--mcp`)* | http://127.0.0.1:8410/mcp |
+| MCP gateway *(profile `agent`)* | http://127.0.0.1:8410/mcp |
 
 ### Level 2: Forked Kafbat UX
 
 `cdc-admin` can run your own Kafbat fork image without compose edits:
 
 ```bash
-# .env
+# docker/dev/env/dev.env (Kafbat runs with CDC_OVERLAYS=ops)
 CDC_ADMIN_IMAGE=ghcr.io/<your-org>/kafka-ui:ux-v1
 ```
 
-Then restart:
+Then redeploy:
 
 ```bash
-cd docker && docker compose up -d
+docker/dev/deploy.sh
 ```
 
 Detailed workflow: [compendium Ch.14](docs/architecture/hyper-cdc-orchestrator-design.html#webui)
@@ -161,19 +158,19 @@ export ORCH_API_TOKEN='your-token'   # if set
 
 ## Docker Compose test (recommended)
 
-Compose reads **`docker/.env`**, not `.env_local`. The root `.env_local` is cargo-only —
-`./start.sh` layers it on top of `docker/.env`.
+Compose reads **`docker/dev/env/dev.env`** and the secrets in `docker/dev/secrets/dev/`, not
+`.env_local`. The root `.env_local` is cargo-only — `./start.sh` layers it on top of both.
 
 Stop any local `./start.sh` first (it previously bound 4320), then:
 
 ```bash
-./install.sh --native-ui
+./install.sh
 ```
 
 Equivalent:
 
 ```bash
-cd docker && docker compose --profile native-ui up -d --build
+docker/dev/deploy.sh
 ```
 
 Your Kafka/Connect stack is already on the compose host ports, so this mainly builds and starts `hyper-cdc-orchestrator` and `cdc-native-ui`.
@@ -183,14 +180,13 @@ Your Kafka/Connect stack is already on the compose host ports, so this mainly bu
 | Orchestrator | http://127.0.0.1:9788/health |
 | Native UI (cdc-native-ui) | http://127.0.0.1:4320 |
 | Connect REST | http://127.0.0.1:28083 |
-| Kafbat UI | http://127.0.0.1:28080 |
+| Kafbat UI *(`CDC_OVERLAYS=ops`)* | http://127.0.0.1:28080 |
 | Kafka (Redpanda) | 127.0.0.1:19092 |
-| MCP gateway *(profile `mcp`)* | http://127.0.0.1:8410/mcp |
+| MCP gateway *(profile `agent`)* | http://127.0.0.1:8410/mcp |
 
 ```bash
-cd docker
-docker compose logs -f cdc-orchestrator cdc-native-ui
-docker compose --profile native-ui down   # stop; add -v to wipe volumes
+docker/dev/deploy.sh logs -f cdc-orchestrator cdc-native-ui
+docker/dev/deploy.sh down     # stop; add -v to wipe volumes
 ```
 
 ## Local cargo + kafbat-webui (optional)

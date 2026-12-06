@@ -1,10 +1,10 @@
 # Two throwaway SSH hosts for testing File sync (cdc-rsync). Demo only — password login is on.
 #
-#   docker compose -f docker-compose.rsync-demo.yaml up -d --build
-#   docker compose -f docker-compose.rsync-demo.yaml down -v
+#   docker compose -f docker/rsync-demo/docker-compose.yaml up -d --build
+#   docker compose -f docker/rsync-demo/docker-compose.yaml down -v
 #
 # Login user "syncuser" (password ${RSYNC_DEMO_PASSWORD:-sync-demo}); private keys appear in
-# ./rsync/demo-host/keys/{source,target}_ed25519 on first start (gitignored).
+# ./demo-host/keys/{source,target}_ed25519 on first start (gitignored).
 # From cdc-rsync use host cdc-rsync-source / cdc-rsync-target, port 22.
 # The source has sample data in /home/syncuser/data; the target starts empty.
 name: cdc-rsync-demo   # own project: `down -v` never touches cdc-stack
@@ -21,9 +21,9 @@ volumes:
 x-demo-host: &demo-host
   image: cdc-rsync-demo-host:local
   build:
-    context: ./rsync/demo-host
+    context: ./demo-host
   volumes:
-    - ./rsync/demo-host/keys:/keys
+    - ./demo-host/keys:/keys
   networks: [server_zone]
   restart: unless-stopped
   healthcheck:
@@ -43,7 +43,7 @@ services:
     ports:
       - "${RSYNC_DEMO_SOURCE_PORT:-2221}:22"
     volumes:
-      - ./rsync/demo-host/keys:/keys
+      - ./demo-host/keys:/keys
       - cdc-rsync-source-home:/home/syncuser
 
   cdc-rsync-target:
@@ -56,5 +56,5 @@ services:
     ports:
       - "${RSYNC_DEMO_TARGET_PORT:-2222}:22"
     volumes:
-      - ./rsync/demo-host/keys:/keys
+      - ./demo-host/keys:/keys
       - cdc-rsync-target-home:/home/syncuser

@@ -1,5 +1,6 @@
 # Kafka demo consumer (stdout) plus Copy & Sync job logs → OpenObserve.
-# Set O2_USER / O2_PASSWORD in docker/.env to match openobserve-stack.
+# Dev config. O2_USER in env/dev.env, O2_PASSWORD from secrets/dev/o2_password. Production
+# (deployments repo) drops the Kafka stdout tap: it would copy row data into docker logs.
 
 [sources.cdc_kafka]
 type = "kafka"
@@ -51,8 +52,8 @@ inputs = ["copy_enrich"]
 uri = "${O2_URL}/api/${O2_ORG}/${O2_STREAM}/_json"
 method = "post"
 auth.strategy = "basic"
-auth.user = "${O2_USER}"
-auth.password = "${O2_PASSWORD}"
+auth.user = "${O2_USER:-}"
+auth.password = "${O2_PASSWORD:-}"          # empty secret = unset: Vector runs, shipping is refused
 compression = "gzip"
 encoding.codec = "json"
 healthcheck.enabled = false

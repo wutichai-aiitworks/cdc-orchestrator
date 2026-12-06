@@ -231,7 +231,7 @@ onMounted(load)
     <AppStateBlock
       v-else-if="!enabled"
       kind="empty"
-      message="KSQL DB is off: the orchestrator runs with ORCH_KSQL_ENABLED=false (the default). Only if you want it on: set ORCH_KSQL_ENABLED=true in docker/.env and restart the orchestrator."
+      message="KSQL DB is off: the orchestrator runs with ORCH_KSQL_ENABLED=false (the default). Only if you want it on: set ORCH_KSQL_ENABLED=true in the stack's env file (env/dev.env or env/production.env), add ops to CDC_OVERLAYS, and redeploy."
     />
     <AppStateBlock
       v-else-if="!configured"

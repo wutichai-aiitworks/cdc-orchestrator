@@ -1,126 +1,85 @@
-# docker/
+# docker/ — local development
 
-Production **core** is `docker-compose.yaml` only. Local/full stacks add
-`docker-compose.sidecars.yaml` and `docker-compose.ops.yaml` (default in `./install.sh`).
-Demo databases, MinIO lake, Vector, MCP, and the native UI are compose profiles.
+Everything here is for building and running Hyper CDC on a developer machine. Production is
+deployed from the **deployments** repository (`cdc-orchestrator/`: pull-only, Woodpecker images,
+digest-pinned), not from this folder.
 
-```bash
-./install.sh --native-ui
-./install.sh --demo --lake
-./install.sh --mcp --demo
+| Path | What | Start |
+|---|---|---|
+| `dev/` | The stack, in the production shape: `cdc-message` (Redpanda), `cdc-connect`, `cdc-jdbc-admin`, `cdc-rqlite`, `cdc-redis`, `cdc-orchestrator`, `cdc-native-ui`, the sidecars, `mcp-cdc` + `cdc-vector` (profile `agent`), `cdc-vectorsync` (`VECTORSYNC_ENABLED`), plus dev-only demo databases, lake and pgvector store | `docker/dev/deploy.sh` |
+| `rsync-demo/` | Optional: two throwaway SSH hosts for testing File sync (own project `cdc-rsync-demo`) | see [File sync sidecar](#file-sync-sidecar-cdc-rsync) |
+| `Dockerfile`, `connect/`, `jdbc-admin/`, `pgcopydb/`, `pgdump/`, `pgloader/`, `mongocopy/`, `redisshake/`, `rsync/`, `sshtunnel/`, `wireguard/`, `vectorsync/`, `sidecar_common/` | Image sources. Woodpecker builds the same paths (`scripts/ci/images.txt`); the orchestrator and Connect use the **repo root** as build context | — |
+
+The dev stack keeps settings and secrets the way the deployments repo does:
+
+```
+dev/env/dev.env           non-secret settings — committed      (compose --env-file)
+dev/secrets/dev/<name>    Compose secret files — untracked      (dev/secrets.sh)
+dev/secrets.sh            creates missing secrets; --fresh regenerates the generated ones
+dev/bin/with-secrets.sh   /run/secrets/* → env, then exec       (same script as production)
+dev/docker-compose.yaml   the stack; docker-compose.ops.yaml / .olake.yaml are overlays (CDC_OVERLAYS)
+dev/config/vector.toml    dev Vector config (also tails Kafka to stdout — never in production)
+dev/init/                 demo Postgres bootstrap (/docker-entrypoint-initdb.d)
+dev/start.sh              native (cargo) orchestrator against the stack's infra (./start.sh)
 ```
 
-`./install.sh`, `./start.sh`, and `./redeploy.sh` at the repo root are thin wrappers
-that forward here.
+First run on a machine: `docker/dev/secrets.sh` (fill `sso_app_secret` and, for log shipping,
+`o2_password` by hand), then `docker/dev/deploy.sh`. `./install.sh` at the repo root does both.
+Coming from the old layout, `secrets.sh` imports each secret once from the legacy `docker/.env`
+(`ORCH_SECRET_KEY`, `SSO_APP_SECRET`, `SESSION_SECRET`, …) so stored data stays readable; delete
+`docker/.env` afterwards.
 
-## Layout
+## Same as production
 
-| Path | Role |
-|------|------|
-| `docker-compose.yaml` | Production core (`cdc-stack` project name must stay `cdc-stack`) |
-| `docker-compose.sidecars.yaml` | Copy & Sync sidecars, pgdump, rsync, Vector profile |
-| `docker-compose.ops.yaml` | ksqlDB + Kafbat UI |
-| `docker-compose.prod.yaml` | Production tuning overlay (memory, Connect batching) |
-| `compose.inc.sh` | Shared `-f` list for install/redeploy/start |
-| `.env` | Live config — **gitignored**, created from `.env.example` on first install |
-| `.env.example` | Template; copy to `.env` and edit secrets |
-| `Dockerfile` | Orchestrator + `cdc-processor` image; build context is the **repo root** |
-| `connect/` | Custom Debezium Connect Dockerfile (Avro converter + JDBC source); **build context is the repo root** so it can compile `kafka-connect-jdbc/` |
-| `jdbc-admin/` | JDBC Type 4 catalog/DDL/preview service (`cdc-jdbc-admin`) |
-| `rsync/` | `cdc-rsync` sidecar: host-to-host file sync with rsync over SSH (Linux/macOS), direct or relay (`/cdc/rsync/*`). See below |
-| `pgdump/` | `cdc-pgdump` sidecar: PostgreSQL remote dump to a downloadable file, or dump → restore into a target (`/cdc/pgdump/*`). See below |
-| `pgcopydb/`, `pgloader/`, `mongocopy/`, `redisshake/` | Copy & Sync sidecars (`/cdc/pgcopy|pgloader|mongocopy|redisshake/*`). See below |
-| `sidecar_common/` | Job store, HTTP contract and connection tests shared by those four; copied into each image via compose `additional_contexts: common` |
-| `config/` | Files bind-mounted into containers (`vector.toml`) |
-| `init/` | Demo Postgres bootstrap, mounted to `/docker-entrypoint-initdb.d` |
-| `install.sh` | Stack installer |
-| `start.sh` | Local cargo dev runner (`--stack` also brings up compose infra) |
-| `redeploy.sh` | Rebuild orchestrator + native UI (default); checks rqlite health only (never recreates it); `--connect` / `--full` |
+`dev/` keeps what can break a production deploy identical to the deployments repo:
 
-## Running compose directly
+- **Project and container names** — `cdc-stack`; the orchestrator finds its containers by label and name.
+- **Secrets path** — the same secret names, mounted as Docker secrets and exported by
+  `bin/with-secrets.sh`; compose restates each image's ENTRYPOINT/CMD after the shim, exactly as
+  production does. Sidecar healthchecks send their token (their `/health` requires it).
+- **Settings** — the orchestrator gets an explicit env list (no `env_file`); infra ports bind to
+  `CDC_HOST_BIND` (loopback); json-file log rotation.
+- **Profiles and overlays** — `agent` (mcp-cdc, cdc-vector); `VECTORSYNC_ENABLED` → profile
+  `vectorsync`; `CDC_OVERLAYS=ops,olake`.
+- **Rollout** — infra → Connect + jdbc-admin → sidecars → vector sync → orchestrator → UI →
+  agent → overlays, each group waited healthy.
 
-`.env` sits next to `docker-compose.yaml`, so Compose loads it automatically for
-`${VAR}` interpolation — no `--env-file` needed. Run from this directory:
+Dev-only on purpose: images are built from source (`build:`, tagged `:local`), demo Postgres
+source/target (profile `demo`), MinIO lake (profile `lake`) and pgvector store (`VECTORSYNC_DEMO`),
+`APP_MODE=Enhanced`, `ALLOW_WRITE_TOOLS=true`, the Kafka stdout tap in Vector, no timezone bind
+mounts (Docker Desktop does not share `/usr/share/zoneinfo`).
 
 ```bash
-cd docker
-docker compose ps
-docker compose logs -f cdc-orchestrator
-docker compose --profile demo up -d --build
-docker compose down -v
+docker/dev/deploy.sh             # build + ordered rollout (recreates only what changed)
+docker/dev/deploy.sh apps        # fast: rebuild + recreate jdbc-admin, sshtunnel, orchestrator, UI (./redeploy.sh)
+docker/dev/deploy.sh check       # secrets + compose — no changes
+SKIP_BUILD=1 docker/dev/deploy.sh
+docker/dev/deploy.sh down        # remove every container; volumes (rqlite, Kafka, demo DBs) are kept
+docker/dev/deploy.sh ps          # any other argument is passed to docker compose
+docker/dev/secrets.sh            # create missing secrets (idempotent)
 ```
 
-From the repo root, point `-f` at the file; the project directory is still `docker/`,
-so `docker/.env` is picked up the same way:
+The API requires `secrets/dev/orch_api_token` as a Bearer token, as in production:
 
 ```bash
-docker compose -f docker/docker-compose.yaml ps
+TOKEN="$(cat docker/dev/secrets/dev/orch_api_token)"
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9788/cdc/pipelines
+ORCH_TEST_TOKEN="$TOKEN" npm run test:api
 ```
 
-Extra overlays are relative to this directory:
+Switches (in `dev/env/dev.env`, then `docker/dev/deploy.sh`): `VECTORSYNC_ENABLED` /
+`VECTORSYNC_DEMO` / `VECTORSYNC_DOCLING` (ADR 0018), `COMPOSE_PROFILES` (`agent`, `demo`, `lake`),
+`CDC_OVERLAYS` (`ops`, `olake`). Turning a switch off removes its containers; volumes stay.
+
+Rebuild just the Connect image (compiles `kafka-connect-jdbc/` from this repo):
 
 ```bash
-cd docker
-docker compose -f docker-compose.yaml -f ../examples/docker-compose.faas.yml \
-  --profile processing up -d
+docker/dev/deploy.sh build cdc-connect && docker/dev/deploy.sh up -d --no-deps cdc-connect
 ```
 
-## Path conventions
+## Oracle change-log table (`HYPER_CDC_CHANGE_LOG`)
 
-Relative paths in `docker-compose.yaml` resolve against `docker/`:
-
-- `./connect`, `./config/...`, `./init` — inside this directory
-- `..` — repo root (orchestrator and Connect build context; Connect compiles `kafka-connect-jdbc/`)
-- `../cdc-native-ui` (compose service `cdc-native-ui`), `../kafbat-webui`, `../mcp` — build contexts
-- `../samples` — demo Postgres dumps
-
-`dockerfile:` is relative to its own `context:`, which is why the orchestrator and
-Connect services use `context: ..` with `dockerfile: docker/Dockerfile` and
-`dockerfile: docker/connect/Dockerfile`.
-
-## Env files
-
-| File | Used by |
-|------|---------|
-| `docker/.env` | Compose (interpolation + orchestrator `env_file`), and `start.sh` |
-| `docker/.env.example` | Template checked into git |
-| `.env_local` *(repo root)* | Local cargo runs only, layered on top of `docker/.env` by `start.sh` |
-
-## Deploy shapes
-
-| Goal | Compose files |
-|------|----------------|
-| Production CDC | `-f docker-compose.yaml` (+ `-f docker-compose.prod.yaml` after preflight) |
-| + Copy & Sync / pgdump / rsync | add `-f docker-compose.sidecars.yaml` |
-| + ksqlDB + Kafbat | add `-f docker-compose.ops.yaml` |
-| Full local (install default) | all three base overlays |
-
-```bash
-# production core
-cd docker
-docker compose --env-file .env.production -f docker-compose.yaml -f docker-compose.prod.yaml up -d
-
-# or
-./install.sh --core
-```
-
-## Profiles
-
-| Profile | Adds |
-|---------|------|
-| *(none)* | Core only (or core + overlays you pass with `-f`) |
-| `demo` | Demo Postgres source + target |
-| `lake` | MinIO warehouse + bucket init |
-| `vector` | Vector consumer (requires `docker-compose.sidecars.yaml`) |
-| `mcp` | `mcp-cdc` agent gateway |
-| `native-ui` | Level-3 Nuxt web UI |
-
-
-# Rebuild the Connect image (compiles kafka-connect-jdbc/ from this repo)
-cd docker
-docker compose build cdc-connect && docker compose up -d cdc-connect
-
-
+```sql
 DROP TABLE HYPER_CDC_CHANGE_LOG;
 
 CREATE TABLE HYPER_CDC_CHANGE_LOG (
@@ -153,6 +112,7 @@ BEGIN
 END;
 
 ALTER TABLE HYPER_CDC_CHANGE_LOG MODIFY (id NUMBER(19,0));
+```
 
 ## Postgres dump sidecar (`cdc-pgdump`)
 
@@ -220,18 +180,18 @@ routes: `/cdc/rsync/*` (profiles, `run`, `run?dry_run=true`, jobs, logs, stop, `
 
 ### Demo hosts for testing
 
-`docker-compose.rsync-demo.yaml` starts two throwaway Ubuntu 24.04 SSH hosts on `server_zone`
+`rsync-demo/docker-compose.yaml` starts two throwaway Ubuntu 24.04 SSH hosts on `server_zone`
 (own compose project `cdc-rsync-demo`, so `down -v` never touches `cdc-stack`):
 
 ```bash
-docker compose -f docker-compose.rsync-demo.yaml up -d --build
-docker compose -f docker-compose.rsync-demo.yaml down -v      # remove hosts and their data
+docker compose -f docker/rsync-demo/docker-compose.yaml up -d --build
+docker compose -f docker/rsync-demo/docker-compose.yaml down -v      # remove hosts and their data
 ```
 
 | Host (from `cdc-rsync`) | From the Mac | Path | Key |
 |---|---|---|---|
-| `cdc-rsync-source:22` | `localhost:2221` | `data/` (sample files, spaces, symlink, 5 MB blob, `*.tmp`) | `rsync/demo-host/keys/source_ed25519` |
-| `cdc-rsync-target:22` | `localhost:2222` | any, e.g. `backup` (starts empty) | `rsync/demo-host/keys/target_ed25519` |
+| `cdc-rsync-source:22` | `localhost:2221` | `data/` (sample files, spaces, symlink, 5 MB blob, `*.tmp`) | `rsync-demo/demo-host/keys/source_ed25519` |
+| `cdc-rsync-target:22` | `localhost:2222` | any, e.g. `backup` (starts empty) | `rsync-demo/demo-host/keys/target_ed25519` |
 
 User `syncuser`; password login is also on (`RSYNC_DEMO_PASSWORD`, default `sync-demo`). Keys are
 created on first start (gitignored). Key → key runs go **direct**; a password target goes **relay**.

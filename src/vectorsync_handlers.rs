@@ -91,7 +91,7 @@ pub async fn capability(State(state): State<AppState>) -> Json<Value> {
     if !vectorsync::enabled(&state.config) {
         return Json(json!({
             "enabled": false,
-            "hint": "Set VECTORSYNC_ENABLED=true in docker/.env, then ./docker/deploy.sh (starts cdc-vectorsync and shows this page)."
+            "hint": "Set VECTORSYNC_ENABLED=true in the stack's env file (env/dev.env or env/production.env), then run its deploy.sh (starts cdc-vectorsync and shows this page)."
         }));
     }
     match sidecar(

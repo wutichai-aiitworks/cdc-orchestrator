@@ -181,22 +181,21 @@ always uses the relay transport.
 
 Port 8092 is not published on the host; only containers on `server_zone` reach it.
 
-**Local / dev**: `docker/.env`
+Both environments wire `ORCH_SSHTUNNEL_URL=http://cdc-sshtunnel:8092` in compose and read the
+token from the `orch_sshtunnel_token` Compose secret; the port range is a setting.
 
-```dotenv
-ORCH_SSHTUNNEL_URL=http://cdc-sshtunnel:8092
-ORCH_SSHTUNNEL_TOKEN=<openssl rand -hex 32>
-SSHT_FORWARD_PORT_MIN=22000
-SSHT_FORWARD_PORT_MAX=22999
-```
-
-Then `./docker/deploy.sh` (the default redeploy starts `cdc-sshtunnel` too).
-
-**Production**: `docker/production/`
+**Local / dev**: `docker/dev/`
 
 ```bash
-openssl rand -hex 32 > secrets/orch_sshtunnel_token   # deploy.sh generates it if missing
-chmod 600 secrets/orch_sshtunnel_token
+docker/dev/secrets.sh       # creates secrets/dev/orch_sshtunnel_token if missing
+# SSHT_FORWARD_PORT_MIN / _MAX in docker/dev/env/dev.env (22000-22999)
+docker/dev/deploy.sh        # ./redeploy.sh also (re)starts cdc-sshtunnel
+```
+
+**Production**: the deployments repository, `cdc-orchestrator/`
+
+```bash
+./secrets.sh                # creates secrets/production/orch_sshtunnel_token if missing
 ./deploy.sh
 ```
 

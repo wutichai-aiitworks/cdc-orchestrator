@@ -89,7 +89,7 @@ if [ "$PUBLISHED" = "success" ] && [ -s .ci-status/images.env ]; then
   # Names are already in the per-image lines above; here just where and the attachment.
   COUNT="$(wc -l < "$ATTACH" | tr -d ' ')"
   IMAGES_NAME="Images (${COUNT})"
-  IMAGES_MD='`'"${REGISTRY_NAMESPACE}"'/cdc-*` · digest-pinned `images.env` attached for docker/.env.production'
+  IMAGES_MD='`'"${REGISTRY_NAMESPACE}"'/cdc-*` · digest-pinned `images.env` attached for the deployments repo (deploy.sh --images)'
 elif [ "$BUILT" = "success" ]; then
   # Every image was pushed under the version tag; only the manifest / 'latest' step failed.
   IMAGES_NAME="Images"

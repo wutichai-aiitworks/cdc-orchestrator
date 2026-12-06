@@ -26,7 +26,7 @@ Replace dependency on Kafbat UI screens with a first-party web app that talks di
 Docker Compose (from the orchestrator repo root):
 
 ```bash
-./install.sh --native-ui
+./install.sh        # or docker/dev/deploy.sh apps after a UI change
 ```
 
 Native UI: `http://127.0.0.1:4320` (orchestrator at `http://127.0.0.1:9788`).

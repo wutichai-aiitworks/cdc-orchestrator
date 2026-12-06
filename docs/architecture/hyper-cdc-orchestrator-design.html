@@ -466,7 +466,7 @@
       <tr><td>Ch.12</td><td><code>docs/cdc-datalake-architecture.md</code></td></tr>
       <tr><td>Ch.13</td><td><code>docs/cdc-api-implementation-handbook.html</code>, <code>docs/openapi.yaml</code></td></tr>
       <tr><td>Ch.15</td><td><code>docs/MCP-SETUP.md</code>, <code>mcp/README.md</code>, <code>.cursor/skills/cdc-mcp/SKILL.md</code></td></tr>
-      <tr><td>Ch.17, Ch.18</td><td><code>docker/.env.example</code>, <code>docs/production-hardening.md</code></td></tr>
+      <tr><td>Ch.17, Ch.18</td><td><code>docker/dev/env/dev.env</code>, <code>docs/production-hardening.md</code></td></tr>
       <tr><td>Ch.19</td><td><code>.woodpecker/README.md</code></td></tr>
       <tr><td>Ch.20, Ch.21</td><td><code>docs/playbook.md</code>, <code>docs/production-readiness-assessment.md</code></td></tr>
     </tbody>
@@ -691,7 +691,7 @@
     </tbody>
   </table>
 
-  <p><b>Done means:</b> <code>./install.sh --demo --lake</code>, create a <code>source_to_lake</code> pipeline, start it, and Iceberg or Parquet tables appear under <code>s3://lake/warehouse</code> without a second Debezium connector.</p>
+  <p><b>Done means:</b> <code>./install.sh</code> with <code>lake</code> in <code>COMPOSE_PROFILES</code>, create a <code>source_to_lake</code> pipeline, start it, and Iceberg or Parquet tables appear under <code>s3://lake/warehouse</code> without a second Debezium connector.</p>
 
   <h3>5.4 What not to do now</h3>
 
@@ -752,7 +752,7 @@ SHOW max_replication_slots;        -- &gt;= 1</code></pre>
 
   <h3>6.3 Demo walkthrough</h3>
 
-  <pre><code>./install.sh --demo --native-ui</code></pre>
+  <pre><code>./install.sh   # profile demo is on by default in docker/dev/env/dev.env</code></pre>
 
   <table>
     <thead><tr><th>Role</th><th>Host inside Compose</th><th>Host from your laptop</th><th>User / database</th></tr></thead>
@@ -1312,10 +1312,8 @@ CDC_FUNCTION_ADDRESS=127.0.0.1:50051 \
 
 docker run --rm -p 25051:50051 hyper-cdc-sample-function:local</code></pre>
 
-  <pre><code>cd docker
-docker compose \
-  -f docker-compose.yaml \
-  -f ../examples/docker-compose.faas.yml \
+  <pre><code>docker/dev/deploy.sh \
+  -f ../../examples/docker-compose.faas.yml \
   --profile processing \
   up -d cdc-message cdc-function-sample cdc-processor-sample</code></pre>
 
@@ -2113,7 +2111,7 @@ curl -sS "${AUTH[@]}" "$BASE_URL/cdc/capability"</code></pre>
   <h3>14.3 Local development</h3>
 
   <pre><code># Compose (from the orchestrator repo root)
-./install.sh --native-ui
+./install.sh
 # Native UI http://127.0.0.1:4320, orchestrator http://127.0.0.1:9788
 
 # Hot reload without images
@@ -2267,11 +2265,11 @@ curl -sI http://127.0.0.1:28080/ | rg '^HTTP/'</code></pre>
   </table>
 
   <pre><code>cd hyper-cdc-orchestrator
-# .env: ALLOW_WRITE_TOOLS=true for local prompting
-./install.sh --mcp --demo
+# docker/dev/env/dev.env: COMPOSE_PROFILES=agent,demo and ALLOW_WRITE_TOOLS=true (the defaults)
+./install.sh
 
-# equivalent
-cd docker &amp;&amp; docker compose --profile mcp --profile demo up -d --build mcp-cdc</code></pre>
+# just the gateway
+docker/dev/deploy.sh up -d --build mcp-cdc</code></pre>
 
   <p>Add the gateway to <code>~/.cursor/mcp.json</code> or a project <code>.cursor/mcp.json</code>, using that client's key from <code>MCP_CLIENT_KEYS</code> (or <code>MCP_BEARER_TOKEN</code>), then reload MCP servers in Cursor:</p>
 
@@ -2312,13 +2310,13 @@ cd docker &amp;&amp; docker compose --profile mcp --profile demo up -d --build m
   <h2>Deployment &amp; Docker Topology</h2>
   <div class="gold-rule"></div>
 
-  <p>The whole stack deploys from one Compose file. The project name must stay <code>cdc-stack</code>, because engine lifecycle resolves managed containers by that project.</p>
+  <p>Production deploys from the deployments repository (<code>cdc-orchestrator/</code>: pull-only Woodpecker images, <code>env/production.env</code>, Compose secrets, ordered rollout). This repository's <code>docker/dev/</code> runs the same stack locally, built from source (ADR 0023). In both, the project name must stay <code>cdc-stack</code>, because engine lifecycle resolves managed containers by that project.</p>
 
-  <pre><code>cp docker/.env.example docker/.env
-./install.sh --native-ui
-# ./install.sh --native-ui --demo   # demo source :25432 + target :25433
-# ./install.sh --mcp --demo         # agent MCP at :8410
-# ./install.sh --demo --lake        # MinIO warehouse for source_to_lake</code></pre>
+  <pre><code>./install.sh                     # docker/dev/secrets.sh, then docker/dev/deploy.sh
+# options live in docker/dev/env/dev.env:
+#   COMPOSE_PROFILES=agent,demo      # + lake for the MinIO warehouse (source_to_lake)
+#   VECTORSYNC_ENABLED=true          # AI vector sync sidecar
+#   CDC_OVERLAYS=ops,olake           # ksqlDB + Kafbat, OLake</code></pre>
 
   <h3>16.1 Containers and ports</h3>
 
@@ -2327,18 +2325,18 @@ cd docker &amp;&amp; docker compose --profile mcp --profile demo up -d --build m
     <tbody>
       <tr><td><code>cdc-message</code></td><td>default</td><td>Redpanda — Kafka API, Schema Registry, and <code>rpk</code></td><td><code>19092</code> / SR <code>18081</code></td></tr>
       <tr><td><code>cdc-connect</code></td><td>default</td><td>Debezium Kafka Connect (custom Avro image)</td><td><code>28083</code></td></tr>
-      <tr><td><code>cdc-ksqldb</code></td><td>default</td><td>ksqlDB with Avro and Schema Registry</td><td><code>28088</code></td></tr>
-      <tr><td><code>cdc-admin</code></td><td>default</td><td>Kafbat UI (legacy / fallback)</td><td><code>28080</code></td></tr>
+      <tr><td><code>cdc-ksqldb</code></td><td>overlay <code>ops</code></td><td>ksqlDB with Avro and Schema Registry</td><td><code>28088</code></td></tr>
+      <tr><td><code>cdc-admin</code></td><td>overlay <code>ops</code></td><td>Kafbat UI (legacy / fallback)</td><td><code>28080</code></td></tr>
       <tr><td><code>cdc-rqlite</code></td><td>default</td><td>Config store: pipelines, drafts, rules, processing specs</td><td><code>14001</code></td></tr>
       <tr><td><code>cdc-redis</code></td><td>default</td><td>Redis for offsets and cache helpers</td><td><code>26379</code></td></tr>
       <tr><td><code>cdc-orchestrator</code></td><td>default</td><td>CDC control plane API</td><td><code>127.0.0.1:9788</code></td></tr>
-      <tr><td><code>cdc-native-ui</code></td><td><code>native-ui</code></td><td>Level-3 Nuxt web UI</td><td><code>4320</code></td></tr>
-      <tr><td><code>mcp-cdc</code></td><td><code>mcp</code></td><td>MCP agent gateway</td><td><code>127.0.0.1:8410</code></td></tr>
+      <tr><td><code>cdc-native-ui</code></td><td>default</td><td>Level-3 Nuxt web UI</td><td><code>4320</code></td></tr>
+      <tr><td><code>mcp-cdc</code></td><td><code>agent</code></td><td>MCP agent gateway</td><td><code>127.0.0.1:8410</code></td></tr>
       <tr><td><code>cdc-postgres-source</code></td><td><code>demo</code></td><td>Demo Postgres source with the bookings dump</td><td><code>25432</code></td></tr>
       <tr><td><code>cdc-postgres-target</code></td><td><code>demo</code></td><td>Empty demo Postgres target</td><td><code>25433</code></td></tr>
       <tr><td><code>cdc-lake</code></td><td><code>lake</code></td><td>MinIO object storage for <code>source_to_lake</code></td><td><code>19000</code> / console <code>19001</code></td></tr>
       <tr><td><code>cdc-lake-init</code></td><td><code>lake</code></td><td>Creates the <code>lake</code> bucket</td><td>—</td></tr>
-      <tr><td><code>cdc-vector</code></td><td><code>vector</code></td><td>Optional Vector consumer</td><td>—</td></tr>
+      <tr><td><code>cdc-vector</code></td><td><code>agent</code></td><td>Vector: job logs → OpenObserve</td><td>—</td></tr>
     </tbody>
   </table>
 
@@ -2349,53 +2347,45 @@ cd docker &amp;&amp; docker compose --profile mcp --profile demo up -d --build m
   <table>
     <thead><tr><th>Path</th><th>Role</th></tr></thead>
     <tbody>
-      <tr><td><code>docker/docker-compose.yaml</code></td><td>The <code>cdc-stack</code> stack definition.</td></tr>
-      <tr><td><code>docker/.env</code></td><td>Live config — gitignored, created from <code>.env.example</code> on first install.</td></tr>
-      <tr><td><code>docker/.env.example</code></td><td>Template checked into git.</td></tr>
-      <tr><td><code>docker/Dockerfile</code></td><td>Orchestrator plus <code>cdc-processor</code> image; build context is the repo root.</td></tr>
-      <tr><td><code>docker/connect/</code></td><td>Custom Debezium Connect image adding the Confluent Avro converter.</td></tr>
-      <tr><td><code>docker/config/</code></td><td>Files bind-mounted into containers (<code>vector.toml</code>).</td></tr>
-      <tr><td><code>docker/init/</code></td><td>Demo Postgres bootstrap, mounted to <code>/docker-entrypoint-initdb.d</code>.</td></tr>
-      <tr><td><code>docker/install.sh</code>, <code>start.sh</code>, <code>reload-dev.sh</code></td><td>The real scripts; the repo-root equivalents are thin wrappers.</td></tr>
+      <tr><td><code>docker/dev/docker-compose.yaml</code></td><td>The local <code>cdc-stack</code>: the production shape plus <code>build:</code> and the dev-only demo, lake and pgvector services. <code>docker-compose.ops.yaml</code> and <code>.olake.yaml</code> are overlays.</td></tr>
+      <tr><td><code>docker/dev/env/dev.env</code></td><td>Non-secret settings, committed, passed as <code>--env-file</code>.</td></tr>
+      <tr><td><code>docker/dev/secrets/dev/&lt;name&gt;</code></td><td>Compose secret files, untracked, created by <code>docker/dev/secrets.sh</code>. The same names as production.</td></tr>
+      <tr><td><code>docker/dev/bin/with-secrets.sh</code></td><td>Exports <code>/run/secrets/*</code> as env, then execs the image's command. The same script as production.</td></tr>
+      <tr><td><code>docker/dev/deploy.sh</code></td><td>Build and ordered rollout. Also <code>apps</code> (fast path), <code>check</code>, <code>down</code>, and compose pass-through.</td></tr>
+      <tr><td><code>docker/dev/config/</code>, <code>docker/dev/init/</code></td><td>Vector config; demo Postgres bootstrap (<code>/docker-entrypoint-initdb.d</code>).</td></tr>
+      <tr><td><code>docker/Dockerfile</code>, <code>docker/connect/</code>, <code>docker/&lt;sidecar&gt;/</code></td><td>Image sources; CI builds the same paths. The orchestrator and Connect use the repo root as context.</td></tr>
     </tbody>
   </table>
 
   <div class="callout">
     <span class="tag">Path conventions</span>
-    Relative paths in <code>docker-compose.yaml</code> resolve against <code>docker/</code>: <code>./connect</code>, <code>./config/...</code>, and <code>./init</code> sit inside that directory, while <code>..</code> is the repo root and <code>../kafbat-webui</code>, <code>../mcp</code>, and <code>../samples</code> are sibling build contexts. <code>dockerfile:</code> is relative to its own <code>context:</code>, which is why the orchestrator service uses <code>context: ..</code> with <code>dockerfile: docker/Dockerfile</code>.
+    Relative paths in <code>docker/dev/docker-compose.yaml</code> resolve against <code>docker/dev/</code>: <code>./config</code>, <code>./init</code> and <code>./secrets/dev</code> sit there, <code>../connect</code> and <code>../&lt;sidecar&gt;</code> are image folders, and <code>../..</code> is the repo root (orchestrator, Connect, <code>../../mcp</code>, <code>../../samples</code>). <code>dockerfile:</code> is relative to its own <code>context:</code>.
   </div>
 
   <h3>16.3 Running Compose</h3>
 
-  <p><code>.env</code> sits next to <code>docker-compose.yaml</code>, so Compose loads it automatically and no <code>--env-file</code> is needed. Only <code>.env_local</code> stays at the repo root, used solely by local cargo runs and layered on top of <code>docker/.env</code> by <code>start.sh</code>.</p>
+  <p>Always go through <code>docker/dev/deploy.sh</code>: it passes the env file, the enabled overlays and the merged profiles (a CLI <code>--profile</code> would replace <code>COMPOSE_PROFILES</code>, not add to it). Only <code>.env_local</code> stays at the repo root, used solely by local cargo runs and layered on top of <code>env/dev.env</code> and the secrets by <code>start.sh</code>.</p>
 
-  <pre><code>cd docker
-docker compose ps
-docker compose logs -f cdc-orchestrator cdc-native-ui
-docker compose --profile demo up -d --build
-docker compose down        # add -v to wipe volumes
-
-# from the repo root; docker/.env is still picked up
-docker compose -f docker/docker-compose.yaml ps
-
-# overlays are relative to docker/
-docker compose -f docker-compose.yaml -f ../examples/docker-compose.faas.yml \
-  --profile processing up -d</code></pre>
+  <pre><code>docker/dev/deploy.sh                 # ordered rollout
+docker/dev/deploy.sh apps            # rebuild + recreate jdbc-admin, sshtunnel, orchestrator, UI
+docker/dev/deploy.sh ps
+docker/dev/deploy.sh logs -f cdc-orchestrator cdc-native-ui
+docker/dev/deploy.sh up -d --no-deps cdc-vector
+docker/dev/deploy.sh down            # add -v to wipe volumes</code></pre>
 
   <h3>16.4 Verification</h3>
 
   <pre><code>curl -s http://127.0.0.1:9788/health
 curl -s http://127.0.0.1:28083/ | head
-curl -s http://127.0.0.1:9788/cdc/capability   # needs Bearer if a token is set
+TOKEN="$(cat docker/dev/secrets/dev/orch_api_token)"
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:9788/cdc/capability
 
-ORCH_BASE_URL=http://127.0.0.1:9788 \
-ORCH_API_TOKEN="$ORCH_API_TOKEN" \
-./scripts/soak-test.sh</code></pre>
+ORCH_BASE_URL=http://127.0.0.1:9788 ORCH_API_TOKEN="$TOKEN" ./scripts/soak-test.sh</code></pre>
 
   <h3>16.5 Wiring the DataService WebUI</h3>
 
   <pre><code>ORCHESTRATOR_URL=http://127.0.0.1:9788
-ORCHESTRATOR_TOKEN=&lt;same as ORCH_API_TOKEN&gt;
+ORCHESTRATOR_TOKEN=&lt;contents of the orch_api_token secret&gt;
 CDC_KAFBAT_URL=http://127.0.0.1:28080
 CDC_KAFBAT_CLUSTER=local
 # CDC_KAFBAT_EMBED=true   # only if the fork drops X-Frame-Options</code></pre>
@@ -2404,16 +2394,14 @@ CDC_KAFBAT_CLUSTER=local
 
   <h3>16.6 Demo data</h3>
 
-  <p><code>--demo</code> starts two Postgres <code>demo</code> databases with user and password <code>demo</code>. The source loads <code>samples/demo-{3m,6m,1y,2y}.sql.gz</code>, defaulting to <code>3m</code>; the target starts empty for CDC to fill. Pick the dump size in <code>.env</code> <em>before the first start</em>, because initialization runs only on an empty volume.</p>
+  <p>Profile <code>demo</code> starts two Postgres <code>demo</code> databases with user and password <code>demo</code>. The source loads <code>samples/demo-{3m,6m,1y,2y}.sql.gz</code>, defaulting to <code>3m</code>; the target starts empty for CDC to fill. Pick the dump size in <code>docker/dev/env/dev.env</code> <em>before the first start</em>, because initialization runs only on an empty volume.</p>
 
   <pre><code>CDC_DEMO_DUMP_SIZE=3m   # or 6m, 1y, 2y
 
 # reload the source dump after a previous demo volume
-cd docker
-docker compose --profile demo stop cdc-postgres-source
-docker compose --profile demo rm -f cdc-postgres-source
+docker/dev/deploy.sh rm -sf cdc-postgres-source
 docker volume rm cdc-stack_cdc-postgres-data
-docker compose --profile demo up -d cdc-postgres-source</code></pre>
+docker/dev/deploy.sh up -d cdc-postgres-source</code></pre>
 
   <h3>16.7 ksqlDB</h3>
 
@@ -2446,7 +2434,7 @@ SELECT * FROM cdc_raw EMIT CHANGES LIMIT 10;</code></pre>
   <h2>Environment Variables</h2>
   <div class="gold-rule"></div>
 
-  <p>All values below come from <code>docker/.env.example</code>. Badges indicate when a variable must be set.</p>
+  <p>Dev values live in <code>docker/dev/env/dev.env</code> (secrets in <code>docker/dev/secrets/dev/</code>); production values in the deployments repository's <code>env/production.env</code>. Badges indicate when a variable must be set.</p>
 
   <div class="mode-legend">
     <span class="mode-pill"><span class="env-badge required">Required</span> always</span>
@@ -2894,7 +2882,7 @@ curl -s http://127.0.0.1:9788/cdc/metrics</code></pre>
       <tr><td><code>docs/level3-kafbat-webui-plan.md</code>, <code>docs/level3-production-readiness-checklist.md</code></td><td>Ch.14</td></tr>
       <tr><td><code>docs/kafbat-level2-fork.md</code>, <code>kafbat-webui/README.md</code></td><td>Ch.14</td></tr>
       <tr><td><code>docs/playbook.md</code></td><td>Ch.20</td></tr>
-      <tr><td><code>docker/README.md</code>, <code>docker/.env.example</code>, <code>samples/README.md</code></td><td>Ch.16, Ch.17</td></tr>
+      <tr><td><code>docker/README.md</code>, <code>docker/dev/env/dev.env</code>, <code>samples/README.md</code></td><td>Ch.16, Ch.17</td></tr>
       <tr><td><code>.woodpecker/README.md</code></td><td>Ch.19</td></tr>
     </tbody>
   </table>

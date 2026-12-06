@@ -10,7 +10,7 @@ import { expect, type APIRequestContext, type APIResponse } from "@playwright/te
  *
  * Env:
  *   ORCH_TEST_BASE_URL        orchestrator (default http://localhost:9788)
- *   ORCH_TEST_TOKEN           Bearer token when ORCH_API_TOKEN is set
+ *   ORCH_TEST_TOKEN           Bearer token (default: docker/dev/secrets/dev/orch_api_token)
  *   ORCH_TEST_DB_HOST         host the orchestrator/jdbc-admin use to reach the demo DBs
  *                             (default host.docker.internal — the demo Postgres containers
  *                             sit on a different compose network than the orchestrator)
@@ -167,7 +167,7 @@ export async function demoSourceReachable(request: APIRequestContext): Promise<b
 }
 
 export const DEMO_UNREACHABLE =
-  "demo Postgres not reachable from the orchestrator — set ORCH_TEST_DB_HOST/ports or run `./install.sh --demo`";
+  "demo Postgres not reachable from the orchestrator — set ORCH_TEST_DB_HOST/ports or add `demo` to COMPOSE_PROFILES in docker/dev/env/dev.env and run docker/dev/deploy.sh";
 
 /** Poll `fn` until it returns a truthy value or the timeout elapses. */
 export async function waitFor<T>(fn: () => Promise<T | undefined | null | false>, timeoutMs: number, label: string): Promise<T> {

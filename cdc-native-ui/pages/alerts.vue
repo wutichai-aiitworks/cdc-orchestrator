@@ -378,8 +378,8 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
       <div v-if="available && !secretsAvailable" class="alert-warning !items-start">
         <span>
           <code class="font-mono">ORCH_SECRET_KEY</code> is not set, so channels that need a token or password (LINE, Slack, Teams,
-          Discord, SMTP login, webhook signing) can't be saved. Generate one with
-          <code class="font-mono">openssl rand -base64 32</code>, add it to <code class="font-mono">docker/.env</code>, and restart the orchestrator.
+          Discord, SMTP login, webhook signing) can't be saved. Run the stack's
+          <code class="font-mono">secrets.sh</code> (it creates the <code class="font-mono">orch_secret_key</code> secret file), then redeploy the orchestrator.
         </span>
       </div>
       <AppEmptyState v-if="available && !channels.length" title="No Channels" description="Add where alerts go: an email list, a LINE group, a Slack or Teams channel, or your own webhook.">

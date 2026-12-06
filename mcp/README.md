@@ -135,8 +135,8 @@ From **hyper-cdc-orchestrator** (this crate lives in `mcp/`):
 
 ```bash
 # from hyper-cdc-orchestrator/
-# .env: ALLOW_WRITE_TOOLS=true
-./install.sh --mcp --demo
+# docker/dev/env/dev.env: COMPOSE_PROFILES=agent,demo, ALLOW_WRITE_TOOLS=true (the defaults)
+./install.sh
 ```
 
 Or cargo from this directory:
