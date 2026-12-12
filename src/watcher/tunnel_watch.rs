@@ -186,6 +186,11 @@ async fn wireguard_observations(state: &AppState) -> Vec<TunnelObs> {
 }
 
 async fn tick(state: &AppState) {
+    // Observing is two cheap gateway calls, so it runs every round for `/cdc/metrics`;
+    // alerts are evaluated only when a tunnel_down rule exists.
+    let mut tunnels = ssh_observations(state).await;
+    tunnels.extend(wireguard_observations(state).await);
+    crate::telemetry::set_tunnels(tunnels.iter().map(tunnel_metric).collect());
     let rules_all = match rules::load_enabled_rules(state).await {
         Ok(r) => r,
         Err(e) => {
@@ -201,8 +206,6 @@ async fn tick(state: &AppState) {
         BREACHES.lock().unwrap_or_else(|p| p.into_inner()).take();
         return;
     }
-    let mut tunnels = ssh_observations(state).await;
-    tunnels.extend(wireguard_observations(state).await);
     let outcomes = {
         let mut guard = BREACHES.lock().unwrap_or_else(|p| p.into_inner());
         let b = guard.get_or_insert_with(Breaches::default);
@@ -212,6 +215,18 @@ async fn tick(state: &AppState) {
         if let Some(rule) = tunnel_rules.iter().find(|r| r.id == o.rule_id) {
             send(state, rule, o).await;
         }
+    }
+}
+
+pub fn tunnel_metric(t: &TunnelObs) -> crate::telemetry::TunnelMetric {
+    crate::telemetry::TunnelMetric {
+        kind: if t.key.starts_with("wireguard:") {
+            "wireguard"
+        } else {
+            "ssh"
+        },
+        name: t.name.clone(),
+        connected: t.connected,
     }
 }
 
@@ -385,5 +400,20 @@ mod tests {
             page: "/ssh-tunnels",
         }];
         assert!(assess(&mut b, &[&r], &t, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn metric_kind_follows_the_key_prefix() {
+        let mut t = TunnelObs {
+            key: "wireguard:abc".into(),
+            name: "dc".into(),
+            kind: "WireGuard tunnel",
+            connected: true,
+            reason: None,
+            page: "/wireguard",
+        };
+        assert_eq!(tunnel_metric(&t).kind, "wireguard");
+        t.key = "ssh:abc".into();
+        assert_eq!(tunnel_metric(&t).kind, "ssh");
     }
 }

@@ -182,6 +182,7 @@ pub(super) async fn recover(state: &AppState, snapshots: &HashMap<String, Connec
             urlencoding::encode(&snap.name)
         );
         let result = connect_request(state, Method::POST, &path, None).await;
+        crate::telemetry::record_auto_recover_attempt();
         let next_in = backoff(attempt_no).as_secs();
         tracing::info!(
             target = "cdc_watcher",

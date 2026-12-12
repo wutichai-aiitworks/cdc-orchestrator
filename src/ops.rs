@@ -650,7 +650,20 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
          cdc_alert_history_entries {history_len}\n"
     );
     drop(snaps);
-    let body = body + &crate::latency::prometheus(&state).await;
+    let mut snap = crate::telemetry::snapshot_counters(env!("CARGO_PKG_VERSION"));
+    snap.watcher_last_success_age = state
+        .watcher_last_ok
+        .read()
+        .await
+        .map(|t| t.elapsed().as_secs());
+    snap.dlq_high_watermarks = state
+        .dlq_high_watermarks
+        .read()
+        .await
+        .iter()
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    let body = body + &crate::latency::prometheus(&state).await + &crate::telemetry::render(&snap);
     (
         [(
             axum::http::header::CONTENT_TYPE,

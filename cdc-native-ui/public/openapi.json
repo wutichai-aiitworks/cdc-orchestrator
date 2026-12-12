@@ -4553,6 +4553,7 @@
     "/cdc/metrics": {
       "get": {
         "summary": "Prometheus metrics",
+        "description": "Prometheus text exposition. Connectors by state, watcher errors, alert history size,\npipeline latency/lag/throughput, and (ADR 0025) `cdc_build_info`,\n`cdc_http_responses_total{class}`, `cdc_notifications_total{result}`,\n`cdc_auto_recover_attempts_total`, `cdc_watcher_last_success_age_seconds`,\n`cdc_dlq_high_watermark{topic}`, `cdc_replication_slot_*{pipeline,slot}` (read_ok, exists,\nactive, retained_bytes, wal_status) and `cdc_tunnel_connected{kind,name}`. Slot series exist\nfor the pipelines the slot watcher reads (`ORCH_SLOT_WATCH`). Every response carries\n`x-request-id`.\n",
         "operationId": "metrics",
         "tags": [
           "Observability"

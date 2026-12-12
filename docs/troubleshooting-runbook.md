@@ -315,6 +315,11 @@ Before escalating to the platform engineer, collect:
   pipeline logs, history).
 - `curl -s 127.0.0.1:9788/ready`
 - `docker logs --since 2h cdc-orchestrator`, `cdc-connect`, and the relevant sidecar.
+- The `x-request-id` of a failing API call (browser dev tools → response headers, or `curl -si`).
+  With `ORCH_LOG_FORMAT=json`, every log line written for that call has `span.request_id` set to
+  it: `docker logs cdc-orchestrator 2>&1 | grep '<id>'`, or filter on that field in OpenObserve.
+- `curl -s "${H[@]}" $B/metrics` — slot sizes, tunnel state, notification failures and watcher age
+  at the time of the fault (metrics reference: [ADR 0025](adr/0025-json-logs-request-ids-and-metrics.md)).
 - The UI times and alert texts.
 
 More detail from Connect for one session (reset it afterwards):

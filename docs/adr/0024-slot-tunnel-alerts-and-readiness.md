@@ -84,7 +84,8 @@ going down cut off every pipeline and job behind it, and only a `warn!` line in 
 - The breach state is in memory. After an orchestrator restart, a breach that still holds alerts
   again once its hold time has passed. That repeat is wanted here.
 - Not covered yet: source **free disk** (PostgreSQL does not expose it over SQL without an
-  extension), slot metrics in `/metrics`, and persisting the watcher state.
+  extension) and persisting the watcher state. Slot and tunnel metrics were added by ADR 0025
+  (`ORCH_SLOT_WATCH=all` reads every slot, not only rule-matched ones).
 
 ## Alternatives rejected
 

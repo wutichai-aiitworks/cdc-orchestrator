@@ -50,6 +50,7 @@ mod split;
 mod ssh_tunnel;
 mod start_position;
 mod store;
+mod telemetry;
 mod tool_events;
 mod tool_sidecar;
 mod trigger_cdc;
@@ -82,7 +83,6 @@ use subtle::ConstantTimeEq;
 use tokio::sync::{broadcast, RwLock};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
-use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 
 use crate::audit::open_redis;
@@ -198,12 +198,7 @@ async fn rqlite_after_connect(
 
 #[tokio::main]
 async fn main() {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            std::env::var("RUST_LOG")
-                .unwrap_or_else(|_| "hyper_cdc_orchestrator=info,tower_http=info".to_string()),
-        )
-        .init();
+    telemetry::init_logging();
 
     let config = AppConfig::from_env();
     config.validate_or_die();
@@ -1181,7 +1176,12 @@ async fn main() {
             HeaderName::from_static("cache-control"),
             HeaderValue::from_static("no-store"),
         ))
-        .layer(TraceLayer::new_for_http())
+        // Last added = outermost: the id is set first, the request is traced and counted
+        // with it, and the response carries it back.
+        .layer(axum::middleware::from_fn(telemetry::count_requests))
+        .layer(telemetry::trace_layer())
+        .layer(telemetry::propagate_request_id_layer())
+        .layer(telemetry::set_request_id_layer())
         .with_state(state.clone());
 
     // Move pre-ADR-0015 rule webhooks into channels before the watcher can fire.

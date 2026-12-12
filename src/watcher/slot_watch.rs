@@ -23,9 +23,11 @@ use tokio::time::MissedTickBehavior;
 
 use super::breach::{Breaches, Change};
 use super::rules;
+use crate::config::SlotWatchMode;
 use crate::models::{AlertRule, CdcAlertPayload, CdcProfile, HistoryEntry};
 use crate::notify::render::{NotificationEvent, Severity};
 use crate::replication_slot::{pretty_bytes, SlotReading};
+use crate::telemetry::SlotMetric;
 use crate::AppState;
 
 pub const LAG: &str = "slot_lag_above";
@@ -228,6 +230,11 @@ fn assess_at_risk(
 }
 
 async fn tick(state: &AppState) {
+    let mode = state.config.slot_watch_mode;
+    if mode == SlotWatchMode::Off {
+        clear();
+        return;
+    }
     let rules_all = match rules::load_enabled_rules(state).await {
         Ok(r) => r,
         Err(e) => {
@@ -239,8 +246,8 @@ async fn tick(state: &AppState) {
         .into_iter()
         .filter(|r| matches!(rules::normalize_condition(&r.condition_type), LAG | AT_RISK))
         .collect();
-    if slot_rules.is_empty() {
-        BREACHES.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if slot_rules.is_empty() && mode == SlotWatchMode::Rules {
+        clear();
         return;
     }
     let profiles = match state.profiles.list().await {
@@ -252,6 +259,7 @@ async fn tick(state: &AppState) {
     };
     let mut observed = HashSet::new();
     let mut sends: Vec<(CdcProfile, Outcome)> = Vec::new();
+    let mut metrics = Vec::new();
     for p in profiles
         .into_iter()
         .filter(crate::replication_slot::applies)
@@ -260,27 +268,15 @@ async fn tick(state: &AppState) {
             .iter()
             .filter(|r| rules::filter_matches(r, &p.name))
             .collect();
-        if matched.is_empty() {
+        if matched.is_empty() && mode == SlotWatchMode::Rules {
             continue;
         }
-        let reading = match tokio::time::timeout(
-            READ_TIMEOUT,
-            crate::replication_slot::read_profile_slot(&p),
-        )
-        .await
-        {
-            Ok(Ok(r)) => r,
-            Ok(Err(e)) => {
-                keep_unobserved(&matched, &p, &mut observed);
-                tracing::debug!(target: "cdc_watcher", pipeline = %p.name, error = %e, "slot watch: source not readable");
-                continue;
-            }
-            Err(_) => {
-                keep_unobserved(&matched, &p, &mut observed);
-                tracing::debug!(target: "cdc_watcher", pipeline = %p.name, "slot watch: source read timed out");
-                continue;
-            }
+        let Some(reading) = read_slot(&p).await else {
+            keep_unobserved(&matched, &p, &mut observed);
+            metrics.push(slot_metric(&p, None));
+            continue;
         };
+        metrics.push(slot_metric(&p, Some(reading.as_ref())));
         let outcomes = {
             let mut guard = BREACHES.lock().unwrap_or_else(|p| p.into_inner());
             let b = guard.get_or_insert_with(Breaches::default);
@@ -296,11 +292,57 @@ async fn tick(state: &AppState) {
         };
         sends.extend(outcomes.into_iter().map(|o| (p.clone(), o)));
     }
+    crate::telemetry::set_slots(metrics);
     if let Some(b) = BREACHES.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
         b.retain_observed(&observed);
     }
     for (p, o) in sends {
         send(state, &slot_rules, &p, o).await;
+    }
+}
+
+fn clear() {
+    BREACHES.lock().unwrap_or_else(|p| p.into_inner()).take();
+    crate::telemetry::set_slots(Vec::new());
+}
+
+/// `None` = the source could not be read (error or timeout); `Some(None)` = no slot.
+async fn read_slot(p: &CdcProfile) -> Option<Option<SlotReading>> {
+    match tokio::time::timeout(READ_TIMEOUT, crate::replication_slot::read_profile_slot(p)).await {
+        Ok(Ok(r)) => Some(r),
+        Ok(Err(e)) => {
+            tracing::debug!(target: "cdc_watcher", pipeline = %p.name, error = %e, "slot watch: source not readable");
+            None
+        }
+        Err(_) => {
+            tracing::debug!(target: "cdc_watcher", pipeline = %p.name, "slot watch: source read timed out");
+            None
+        }
+    }
+}
+
+/// The metric row for one pipeline: `read` is `None` when the source was unreadable.
+fn slot_metric(p: &CdcProfile, read: Option<Option<&SlotReading>>) -> SlotMetric {
+    let slot = crate::reconcile::postgres_slot_name(p);
+    match read {
+        None => SlotMetric {
+            pipeline: p.name.clone(),
+            slot,
+            read_ok: false,
+            exists: false,
+            active: false,
+            retained_bytes: None,
+            wal_status: None,
+        },
+        Some(r) => SlotMetric {
+            pipeline: p.name.clone(),
+            slot,
+            read_ok: true,
+            exists: r.is_some(),
+            active: r.is_some_and(|r| r.active),
+            retained_bytes: r.and_then(|r| r.retained_bytes),
+            wal_status: r.and_then(|r| r.wal_status.clone()),
+        },
     }
 }
 

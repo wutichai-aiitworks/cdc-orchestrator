@@ -313,6 +313,7 @@ services:
       ORCH_HOST: 0.0.0.0
       ORCH_PORT: 9788
       RUST_LOG: ${RUST_LOG:-info}
+      ORCH_LOG_FORMAT: ${ORCH_LOG_FORMAT:-text}
       APP_MODE: ${APP_MODE:-Enhanced}
       ORCH_ENABLED: ${ORCH_ENABLED:-true}
       # Empty = follow APP_MODE (production sets all three to true).
@@ -332,6 +333,8 @@ services:
       ORCH_CONTAINER_REDIS: cdc-redis
       ORCH_COMMAND_TIMEOUT_SECS: ${ORCH_COMMAND_TIMEOUT_SECS:-30}
       ORCH_POLL_INTERVAL_MS: ${ORCH_POLL_INTERVAL_MS:-30000}
+      ORCH_SLOT_WATCH: ${ORCH_SLOT_WATCH:-rules}
+      ORCH_SLOT_WATCH_SECS: ${ORCH_SLOT_WATCH_SECS:-60}
       ORCH_HISTORY_CAPACITY: ${ORCH_HISTORY_CAPACITY:-500}
       ORCH_STOP_DELETES_CONNECTOR: ${ORCH_STOP_DELETES_CONNECTOR:-false}
       # In-compose endpoints.

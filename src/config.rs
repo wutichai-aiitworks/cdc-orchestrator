@@ -138,6 +138,8 @@ pub struct AppConfig {
     pub poll_interval: Duration,
     /// How often the slot watcher reads replication slots (`ORCH_SLOT_WATCH_SECS`, ADR 0024).
     pub slot_watch_interval: Duration,
+    /// Which pipelines the slot watcher reads (`ORCH_SLOT_WATCH`, ADR 0025).
+    pub slot_watch_mode: SlotWatchMode,
     /// Optional Redis URL for durable CDC audit events (`ORCH_AUDIT_REDIS_URL`).
     pub audit_redis_url: Option<String>,
     pub audit_redis_key: String,
@@ -402,6 +404,7 @@ impl AppConfig {
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(60)
             .clamp(15, 3600);
+        let slot_watch_mode = SlotWatchMode::parse(env::var("ORCH_SLOT_WATCH").ok().as_deref());
         let audit_redis_url = env::var("ORCH_AUDIT_REDIS_URL")
             .ok()
             .map(|v| v.trim().to_string())
@@ -554,6 +557,7 @@ impl AppConfig {
             log_containers,
             poll_interval: Duration::from_millis(poll_interval_ms),
             slot_watch_interval: Duration::from_secs(slot_watch_secs),
+            slot_watch_mode,
             audit_redis_url,
             audit_redis_key,
             audit_redis_max_len,
@@ -760,5 +764,38 @@ mod offset_tests {
         assert_eq!(super::parse_utc_offset(""), Some(0));
         assert_eq!(super::parse_utc_offset("+15:00"), None);
         assert_eq!(super::parse_utc_offset("abc"), None);
+    }
+}
+
+/// `ORCH_SLOT_WATCH`: `rules` (default) reads only pipelines a slot alert rule covers;
+/// `all` reads every logical pipeline so `/cdc/metrics` reports each slot; `off` reads none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlotWatchMode {
+    #[default]
+    Rules,
+    All,
+    Off,
+}
+
+impl SlotWatchMode {
+    pub fn parse(v: Option<&str>) -> Self {
+        match v.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            Some("all") => Self::All,
+            Some("off" | "false" | "0" | "none") => Self::Off,
+            _ => Self::Rules,
+        }
+    }
+}
+
+#[cfg(test)]
+mod slot_watch_mode_tests {
+    use super::SlotWatchMode;
+
+    #[test]
+    fn parses_modes_with_rules_as_default() {
+        assert_eq!(SlotWatchMode::parse(None), SlotWatchMode::Rules);
+        assert_eq!(SlotWatchMode::parse(Some("ALL")), SlotWatchMode::All);
+        assert_eq!(SlotWatchMode::parse(Some(" off ")), SlotWatchMode::Off);
+        assert_eq!(SlotWatchMode::parse(Some("bogus")), SlotWatchMode::Rules);
     }
 }

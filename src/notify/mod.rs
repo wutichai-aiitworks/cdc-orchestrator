@@ -162,6 +162,7 @@ async fn attempt_all(state: &AppState, job: &Job, max_attempts: u32) -> Attempte
 
 async fn deliver(state: &AppState, job: Job) {
     let result = attempt_all(state, &job, 4).await;
+    crate::telemetry::record_notification(result.ok);
     if !result.ok {
         tracing::warn!(
             channel = %job.channel.name,
