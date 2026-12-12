@@ -111,6 +111,14 @@ fn any(text: &str, needles: &[&str]) -> bool {
     needles.iter().any(|n| text.contains(n))
 }
 
+/// Changes since the slot's position are gone, so every route is a new full copy, and the
+/// lost slot must go first: Resync only resets the connector offsets and Debezium would reuse
+/// the dead slot by name. Resync is also refused for log-position starts (ADR 0014 §7).
+const LOST_SLOT_FIX: &str = "WAL needed by the pipeline was removed (e.g. max_slot_wal_keep_size exceeded while it was down), so the target must be copied again. \
+Snapshot pipeline: Stop it, drop the lost slot on the source (SELECT pg_drop_replication_slot('<slot>')), then Resync. \
+Pipeline that starts from a log position (slot-first dump/restore): Delete it (drops the lost slot), then redo the initial copy: \
+create the slot, dump/restore, Start from earliest_retained. See docs/troubleshooting-runbook.md#slot-lost.";
+
 fn diagnose_postgres_replication(t: &str) -> Option<Diagnosis> {
     // ── PostgreSQL logical replication (always the source) ─────────────────────
     if any(t, &["publication autocreation is disabled"])
@@ -166,7 +174,7 @@ fn diagnose_postgres_replication(t: &str) -> Option<Diagnosis> {
             ErrorArea::SourceDatabase,
             Side::Source,
             "Replication slot was lost or invalidated",
-            "WAL needed by the pipeline was removed (e.g. max_slot_wal_keep_size exceeded while it was down). Use Resync to reset the slot and take a fresh snapshot.",
+            LOST_SLOT_FIX,
         ));
     }
     if any(
@@ -615,5 +623,20 @@ mod tests {
             diagnose_or_side("weird", Side::Target).area,
             ErrorArea::TargetDatabase
         );
+    }
+
+    #[test]
+    fn lost_slot_fix_names_both_recovery_routes() {
+        let dx = diagnose(
+            "ERROR: can no longer get changes from replication slot \"cdc_x\"",
+            Side::Source,
+        )
+        .expect("lost slot is diagnosed");
+        assert_eq!(dx.title, "Replication slot was lost or invalidated");
+        // The lost slot must be dropped first; Resync alone is refused for log-position
+        // starts (ADR 0014 §7) and would reuse the dead slot otherwise.
+        assert!(dx.fix.contains("pg_drop_replication_slot"));
+        assert!(dx.fix.contains("Resync"));
+        assert!(dx.fix.contains("earliest_retained"));
     }
 }
