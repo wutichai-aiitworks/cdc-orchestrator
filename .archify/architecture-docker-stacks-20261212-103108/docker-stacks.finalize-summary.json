@@ -6,14 +6,14 @@
   "type": "architecture",
   "quality": "showcase",
   "specification": {
-    "path": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/candidate.json",
-    "sha256": "42b36648bddf72be1234cb8ceae86e16d269deec19291e00756268a1a740212f",
-    "bytes": 12004
+    "path": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/candidate.json",
+    "sha256": "63c671bd34c7d70cab585493557846bb80eda06155103dbee9b9bf7a5004ea8c",
+    "bytes": 12751
   },
   "artifact": {
-    "path": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/docker-stacks.html",
-    "sha256": "fa5a1812e79163541621a33c3b4cfd5e1ba4b3413c33d9434572032e40dbac4e",
-    "bytes": 972508
+    "path": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/docker-stacks.html",
+    "sha256": "0faefa8f81cc12c43c988d9ed57b462cb5dd921d332ad354c0553c0336d46ad6",
+    "bytes": 973424
   },
   "gates": {
     "validate": "pass",
@@ -28,14 +28,14 @@
     "truncated": false
   },
   "evidence": {
-    "receipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/review-2/docker-stacks.finalize.json",
-    "summaryReceipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/review-2/docker-stacks.finalize-summary.json",
-    "browserCheckReceipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/review-2/docker-stacks.browser-check.json"
+    "receipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/docker-stacks.finalize.json",
+    "summaryReceipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/docker-stacks.finalize-summary.json",
+    "browserCheckReceipt": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/docker-stacks.browser-check.json"
   },
   "repositoryReferences": {
     "status": "verified",
-    "revision": "98b526a6376347b6126c8cd6a99d1906769d823a",
-    "count": 24
+    "revision": "026d495859b668af05a63c5b73fc87574c5b9970",
+    "count": 26
   },
   "codeAnalysisOffer": {
     "action": "offer-code-analysis",
@@ -51,7 +51,7 @@
         "start",
         "/Users/wutichai/workspace/hyper/cdc-orchestrator",
         "--ir",
-        "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261206-210406/candidate.json",
+        "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/candidate.json",
         "--quality",
         "showcase"
       ]
@@ -60,16 +60,16 @@
   },
   "update": {
     "status": "current",
-    "installedVersion": "3.3.4",
-    "availableVersion": "3.3.4",
+    "installedVersion": "3.3.5",
+    "availableVersion": "3.3.5",
     "releaseNotes": null,
-    "checkedAt": "2026-12-06T14:04:41.866Z",
+    "checkedAt": "2026-12-11T07:55:40.237Z",
     "source": "cache",
     "noticeRequired": false,
     "noticeText": null
   },
   "visualReview": "not-requested",
-  "durationMs": 2086,
+  "durationMs": 2432,
   "browserCheck": {
     "requested": true,
     "ran": true

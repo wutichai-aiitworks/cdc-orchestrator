@@ -2,14 +2,14 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Hyper CDC \u2014 Local Dev Stack and Production Deployment",
-    "output": ".archify/architecture-docker-stacks-20261206-210406/docker-stacks.html",
+    "title": "Hyper CDC — Local Dev Stack and Production Deployment",
+    "output": ".archify/architecture-docker-stacks-20261212-103108/docker-stacks.html",
     "locale": "en",
     "quality_profile": "showcase",
     "repository": {
       "url": "git@github-aiitworks:wutichai-aiitworks/cdc-orchestrator.git",
       "link_mode": "local-only",
-      "revision": "98b526a6376347b6126c8cd6a99d1906769d823a"
+      "revision": "026d495859b668af05a63c5b73fc87574c5b9970"
     }
   },
   "layout": {
@@ -20,7 +20,7 @@
       "id": "developer",
       "type": "external",
       "label": "Developer",
-      "sublabel": "./install.sh \u00b7 ./redeploy.sh",
+      "sublabel": "./install.sh · ./redeploy.sh",
       "sources": [
         {
           "path": "install.sh",
@@ -76,7 +76,7 @@
       "id": "dev_config",
       "type": "database",
       "label": "env/dev.env + secrets/dev/",
-      "sublabel": "settings in git \u00b7 secrets via secrets.sh",
+      "sublabel": "settings in git · secrets via secrets.sh",
       "explanation": "env/dev.env is committed and holds no secrets except throwaway demo credentials. secrets.sh creates each missing secret file (same names as production), importing a legacy docker/.env value once.",
       "sources": [
         {
@@ -108,7 +108,7 @@
       "id": "shim",
       "type": "security",
       "label": "bin/with-secrets.sh",
-      "sublabel": "/run/secrets \u2192 env, exec CMD",
+      "sublabel": "/run/secrets → env, exec CMD",
       "sources": [
         {
           "path": "docker/dev/bin/with-secrets.sh",
@@ -134,7 +134,7 @@
       "id": "infra",
       "type": "messagebus",
       "label": "Infra",
-      "sublabel": "cdc-message \u00b7 connect \u00b7 redis \u00b7 rqlite",
+      "sublabel": "cdc-message · connect · redis · rqlite",
       "sources": [
         {
           "path": "docker/dev/docker-compose.yaml",
@@ -160,12 +160,22 @@
       "id": "orchestrator",
       "type": "backend",
       "label": "cdc-orchestrator",
-      "sublabel": "127.0.0.1:9788 \u00b7 Bearer token",
+      "sublabel": "127.0.0.1:9788 · Bearer · /health · /ready",
       "sources": [
         {
           "path": "docker/dev/docker-compose.yaml",
           "line": 279,
           "end_line": 393
+        },
+        {
+          "path": "src/main.rs",
+          "line": 1164,
+          "end_line": 1165
+        },
+        {
+          "path": "src/main.rs",
+          "line": 1196,
+          "end_line": 1197
         }
       ],
       "pos": [
@@ -175,13 +185,14 @@
       "size": [
         240,
         62
-      ]
+      ],
+      "explanation": "Control plane. /health is liveness (container healthcheck); /ready returns 503 unless rqlite, Kafka Connect and the alert watcher all work (ADR 0024). Background watchers poll Connect, replication slots (slot_lag_above, slot_wal_at_risk) and SSH/WireGuard tunnels (tunnel_down) and notify alert channels."
     },
     {
       "id": "ui",
       "type": "frontend",
       "label": "cdc-native-ui",
-      "sublabel": ":4320 \u00b7 break-glass :4321",
+      "sublabel": ":4320 · break-glass :4321",
       "sources": [
         {
           "path": "docker/dev/docker-compose.yaml",
@@ -202,7 +213,7 @@
       "id": "sidecars",
       "type": "backend",
       "label": "Sidecars",
-      "sublabel": "jdbc-admin \u00b7 copy \u00b7 dump \u00b7 rsync \u00b7 tunnels",
+      "sublabel": "jdbc-admin · copy · dump · rsync · tunnels",
       "sources": [
         {
           "path": "docker/dev/docker-compose.yaml",
@@ -228,7 +239,7 @@
       "id": "optional",
       "type": "backend",
       "label": "Switchable (as prod)",
-      "sublabel": "agent \u00b7 vectorsync \u00b7 ops/olake",
+      "sublabel": "agent · vectorsync · ops/olake",
       "explanation": "Same switches as production: profile agent (mcp-cdc :8410 + cdc-vector), VECTORSYNC_ENABLED (cdc-vectorsync), and CDC_OVERLAYS=ops (ksqlDB + Kafbat) / olake. Turning a switch off removes its containers; volumes stay.",
       "sources": [
         {
@@ -261,7 +272,7 @@
       "id": "dev_extras",
       "type": "database",
       "label": "Dev-only extras",
-      "sublabel": "demo Postgres \u00b7 MinIO lake \u00b7 pgvector",
+      "sublabel": "demo Postgres · MinIO lake · pgvector",
       "sources": [
         {
           "path": "docker/dev/docker-compose.yaml",
@@ -282,7 +293,7 @@
       "id": "ci",
       "type": "cloud",
       "label": "Woodpecker CI",
-      "sublabel": "tests \u2192 sonar \u2192 buildx push",
+      "sublabel": "tests → sonar → buildx push",
       "sources": [
         {
           "path": ".woodpecker/main-ci.yml",
@@ -308,7 +319,7 @@
       "id": "registry",
       "type": "cloud",
       "label": "Docker Hub",
-      "sublabel": "cdc-*:<version>@digest \u00b7 images.env",
+      "sublabel": "cdc-*:<version>@digest · images.env",
       "sources": [
         {
           "path": ".woodpecker/main-ci.yml",
@@ -329,7 +340,7 @@
       "id": "prod_deploy",
       "type": "backend",
       "label": "deployments/cdc-orchestrator",
-      "sublabel": "deploy.sh \u00b7 env/production.env \u00b7 secrets/",
+      "sublabel": "deploy.sh · env/production.env · secrets/",
       "explanation": "Lives in the separate deployments repository, not in this repo. One environment per folder: env/production.env (committed, non-secret), secrets/production/<name> (./secrets.sh), the same bin/with-secrets.sh, and deploy.sh (no argument = deploy, down asks first, preflight, rollback).",
       "sources": [
         {
@@ -351,7 +362,7 @@
       "id": "prod_stack",
       "type": "backend",
       "label": "Production cdc-stack",
-      "sublabel": "same containers \u00b7 pinned images",
+      "sublabel": "same containers · pinned images",
       "sources": [
         {
           "path": "docs/adr/0023-docker-dev-only-production-in-deployments.md",
@@ -372,7 +383,7 @@
   "boundaries": [
     {
       "kind": "region",
-      "label": "Developer machine \u00b7 docker/dev (project cdc-stack)",
+      "label": "Developer machine · docker/dev (project cdc-stack)",
       "wraps": [
         "dev_deploy",
         "dev_config",
@@ -399,7 +410,7 @@
     },
     {
       "kind": "region",
-      "label": "Production host \u00b7 deployments repo",
+      "label": "Production host · deployments repo",
       "wraps": [
         "prod_deploy",
         "prod_stack"
@@ -433,18 +444,18 @@
     {
       "from": "dev_deploy",
       "to": "infra",
-      "label": "1 \u00b7 infra",
+      "label": "1 · infra",
       "variant": "emphasis"
     },
     {
       "from": "dev_deploy",
       "to": "sidecars",
-      "label": "2 \u00b7 sidecars"
+      "label": "2 · sidecars"
     },
     {
       "from": "dev_deploy",
       "to": "orchestrator",
-      "label": "3 \u00b7 control plane",
+      "label": "3 · control plane",
       "variant": "emphasis"
     },
     {
@@ -456,7 +467,7 @@
     {
       "from": "dev_deploy",
       "to": "dev_extras",
-      "label": "demo \u00b7 lake",
+      "label": "demo · lake",
       "variant": "dashed"
     },
     {
@@ -467,7 +478,7 @@
     {
       "from": "orchestrator",
       "to": "infra",
-      "label": "Connect REST \u00b7 rqlite"
+      "label": "Connect REST · rqlite"
     },
     {
       "from": "orchestrator",
@@ -518,6 +529,15 @@
         "A new service, secret or env var lands in both stacks",
         "Image source paths stay in docker/ (CI builds them)",
         "Production files are not in this repository"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Health and alerts (ADR 0024)",
+      "items": [
+        "/health = liveness; /ready = rqlite + Connect + watcher (503)",
+        "Slot watch: WAL above N GB, wal_status unreserved / lost",
+        "Tunnel watch: SSH / WireGuard down for N minutes"
       ]
     }
   ]

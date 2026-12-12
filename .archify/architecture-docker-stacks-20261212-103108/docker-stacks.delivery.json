@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "e1067a77-4579-4686-a6af-da9efdbb7e14",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/candidate.json",
+  "output": "/Users/wutichai/workspace/hyper/cdc-orchestrator/.archify/architecture-docker-stacks-20261212-103108/docker-stacks.html",
+  "specification": {
+    "sha256": "63c671bd34c7d70cab585493557846bb80eda06155103dbee9b9bf7a5004ea8c",
+    "bytes": 12751
+  },
+  "artifact": {
+    "sha256": "0faefa8f81cc12c43c988d9ed57b462cb5dd921d332ad354c0553c0336d46ad6",
+    "bytes": 973424
+  }
+}
