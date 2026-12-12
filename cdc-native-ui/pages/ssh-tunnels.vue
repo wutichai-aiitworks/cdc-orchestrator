@@ -422,7 +422,7 @@ const liveForward = (t: SshTunnel, port: number) => t.status?.forwards?.find((f)
         <div v-if="t.forwards?.length" class="mt-3 overflow-x-auto">
           <table class="w-full text-xs">
             <thead class="text-muted-foreground">
-              <tr><th class="py-1 text-left font-medium">Tunnel address</th><th class="py-1 text-left font-medium">Database</th><th class="py-1 text-left font-medium">State</th></tr>
+              <tr><th scope="col" class="py-1 text-left font-medium">Tunnel address</th><th scope="col" class="py-1 text-left font-medium">Database</th><th scope="col" class="py-1 text-left font-medium">State</th></tr>
             </thead>
             <tbody>
               <tr v-for="f in t.forwards" :key="f.listen_port" class="border-t border-border">

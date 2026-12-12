@@ -57,6 +57,9 @@ steps:
         npm run openapi:check
         npm run typecheck
         npm run build
+        # UI unit tests + lcov for the sonar step (coverage/lcov.info; .nuxt/ from the build stays in the workspace).
+        cd ..
+        npm run test:unit:coverage
         echo success > "$${ST}/webui"
 
   test-sidecars:
@@ -119,7 +122,8 @@ steps:
 
   sonar:
     image: sonarsource/sonar-scanner-cli:11
-    depends_on: [test-orchestrator, test-mcp]
+    # webui leaves cdc-native-ui/.nuxt (tsconfig) and coverage/lcov.info for the UI analysis.
+    depends_on: [test-orchestrator, test-mcp, webui]
     environment:
       SONAR_HOST_URL: https://sonarqube.b-quik-connect.com
       SONAR_TOKEN:

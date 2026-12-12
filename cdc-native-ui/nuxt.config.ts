@@ -43,7 +43,7 @@ export default defineNuxtConfig({
     orchestratorUrl: env("ORCHESTRATOR_URL", "PUBLIC_ORCHESTRATOR_URL") || "http://127.0.0.1:9788",
     orchestratorToken: env("ORCHESTRATOR_TOKEN"),
     // mcp-cdc (optional agent surface): the MCP pages read GET /info with the orchestrator token.
-    mcpUrl: env("MCP_URL") || "http://mcp-cdc:8410",
+    mcpUrl: env("MCP_URL") || "http://mcp-cdc:8410", // NOSONAR(S5332): in-network service, no TLS by design
     sessionCookieSecure:
       cookieSecure === "true" ? true : cookieSecure === "false" ? false : process.env.NODE_ENV === "production",
     sessionSecret: env("SESSION_SECRET"),

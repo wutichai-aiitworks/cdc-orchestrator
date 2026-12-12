@@ -210,11 +210,11 @@ watch(
           <AppTable v-else>
             <thead>
               <tr>
-                <th class="w-[28%]">Source column</th>
-                <th class="w-[22%]">Source type</th>
-                <th class="w-[12%] text-center">Status</th>
-                <th class="w-[28%]">Target column</th>
-                <th class="w-[10%]">Target type</th>
+                <th scope="col" class="w-[28%]">Source column</th>
+                <th scope="col" class="w-[22%]">Source type</th>
+                <th scope="col" class="w-[12%] text-center">Status</th>
+                <th scope="col" class="w-[28%]">Target column</th>
+                <th scope="col" class="w-[10%]">Target type</th>
               </tr>
             </thead>
             <tbody>

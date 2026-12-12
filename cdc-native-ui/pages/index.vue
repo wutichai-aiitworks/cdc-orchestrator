@@ -478,11 +478,11 @@ onBeforeUnmount(() => {
         <table v-else class="w-full text-sm">
           <thead>
             <tr class="border-b border-border text-left text-xs font-medium text-muted-foreground">
-              <th class="py-2.5 pl-4 pr-2 font-medium">Pipeline</th>
-              <th class="hidden px-2 py-2.5 font-medium md:table-cell">Route</th>
-              <th class="px-2 py-2.5 font-medium">Source</th>
-              <th class="px-2 py-2.5 font-medium">Sink</th>
-              <th class="py-2.5 pl-2 pr-4 text-right font-medium">Tasks</th>
+              <th scope="col" class="py-2.5 pl-4 pr-2 font-medium">Pipeline</th>
+              <th scope="col" class="hidden px-2 py-2.5 font-medium md:table-cell">Route</th>
+              <th scope="col" class="px-2 py-2.5 font-medium">Source</th>
+              <th scope="col" class="px-2 py-2.5 font-medium">Sink</th>
+              <th scope="col" class="py-2.5 pl-2 pr-4 text-right font-medium">Tasks</th>
             </tr>
           </thead>
           <tbody>

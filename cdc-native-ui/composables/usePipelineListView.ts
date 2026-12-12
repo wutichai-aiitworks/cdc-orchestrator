@@ -255,7 +255,7 @@ export function usePipelineListView({
       const status = String(profile.status || "").trim().toLowerCase()
       if (status) seen.add(status)
     }
-    return ["all", ...[...seen].sort()]
+    return ["all", ...[...seen].sort((a, b) => a.localeCompare(b))]
   })
 
   const openEdit = (profile: CdcProfile) => {

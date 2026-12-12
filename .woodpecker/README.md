@@ -7,11 +7,11 @@ this directory, so extra files here would show up as separate pipelines.
 |------|-----------|------|
 | `test-orchestrator` | — | `cargo fmt --check`, `test --locked`, `clippy -D warnings` |
 | `test-mcp` | `test-orchestrator` | same checks in standalone `mcp/` |
-| `webui` | — | `cdc-native-ui`: `npm ci`, `openapi:check`, `typecheck`, `build` |
+| `webui` | — | `cdc-native-ui`: `npm ci`, `openapi:check`, `typecheck`, `build`; then the UI unit tests with coverage (`npm run test:unit:coverage` → `coverage/lcov.info`) |
 | `test-sidecars` | — | `unittest` for `docker/sidecar_common` + every Python sidecar |
 | `test-wireguard` | — | `go vet` + `go test` in `docker/wireguard` |
 | `test-jdbc-admin` | — | `mvn test` in `docker/jdbc-admin` (in-memory H2) |
-| `sonar` | rust tests | `sonar-scanner` against `sonar-project.properties`, waits for the quality gate |
+| `sonar` | rust tests, `webui` | `sonar-scanner` against `sonar-project.properties` (Rust + `cdc-native-ui`, reading `.nuxt/` and the lcov from `webui`), waits for the quality gate |
 | `build-and-push` | `sonar`, `webui`, all sidecar tests | Builds and pushes all twelve images multi-arch |
 | `notify-discord` | every step (success **or** failure) | `scripts/ci/notify-discord.sh`: one Discord embed for the whole run |
 

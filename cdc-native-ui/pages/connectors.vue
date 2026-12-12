@@ -922,9 +922,9 @@ onMounted(async () => {
               <AppTable>
                 <thead>
                   <tr>
-                    <th>Key</th>
-                    <th>Current</th>
-                    <th>Next</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">Current</th>
+                    <th scope="col">Next</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1006,10 +1006,10 @@ onMounted(async () => {
                 <AppTable>
                   <thead>
                     <tr>
-                      <th>Schema</th>
-                      <th>Table</th>
-                      <th>Records</th>
-                      <th>Capture</th>
+                      <th scope="col">Schema</th>
+                      <th scope="col">Table</th>
+                      <th scope="col">Records</th>
+                      <th scope="col">Capture</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1060,11 +1060,11 @@ onMounted(async () => {
             <AppTable>
               <thead>
                 <tr>
-                  <th>Task</th>
-                  <th>State</th>
-                  <th>Worker</th>
-                  <th>Action</th>
-                  <th>Trace</th>
+                  <th scope="col">Task</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Worker</th>
+                  <th scope="col">Action</th>
+                  <th scope="col">Trace</th>
                 </tr>
               </thead>
               <tbody>

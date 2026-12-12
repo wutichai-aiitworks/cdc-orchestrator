@@ -1,8 +1,9 @@
 #!/bin/bash
 # Local SonarQube check with the same tests and quality gate as Woodpecker CI.
 #
-# Runs ./testops.sh (fmt, test, clippy for the root crate and mcp/), then
-# @sonar/scan uploads the analysis and waits for the quality gate.
+# Runs ./testops.sh (fmt, test, clippy for the root crate and mcp/), the UI unit
+# tests with coverage (coverage/lcov.info), `nuxt prepare` (the UI tsconfig extends
+# .nuxt/tsconfig.json), then @sonar/scan uploads the analysis and waits for the gate.
 # -Dsonar.projectKey overrides sonar-project.properties, so the CI project is never touched.
 #
 # Rust issue rules run on the SonarQube server. Community Build accepts the scan
@@ -29,6 +30,18 @@ fi
 gate_status=0
 # Smoke hits a live process; the CI test step does not.
 RUN_SMOKE= ./testops.sh || gate_status=$?
+
+if [ "$gate_status" -eq 0 ]; then
+  unit_log=$(mktemp)
+  npm run --silent test:unit:coverage >"$unit_log" 2>&1 || gate_status=$?
+  grep -E "^ℹ (tests|pass|fail|all files)|^not ok" "$unit_log" || true
+  [ "$gate_status" -eq 0 ] || tail -40 "$unit_log"
+  rm -f "$unit_log"
+fi
+if [ "$gate_status" -eq 0 ]; then
+  [ -d cdc-native-ui/node_modules ] || (cd cdc-native-ui && npm ci)
+  (cd cdc-native-ui && npx nuxt prepare >/dev/null) || gate_status=$?
+fi
 
 if [ "$gate_status" -eq 0 ]; then
   npx --yes @sonar/scan \

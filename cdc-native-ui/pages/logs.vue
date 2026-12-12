@@ -138,7 +138,7 @@ onMounted(load)
         <template #icon><SlidersHorizontal class="h-5 w-5" /></template>
       </AppEmptyState>
       <AppTable v-else>
-        <thead><tr><th>Logger</th><th>Current Level</th><th>Change Level</th></tr></thead>
+        <thead><tr><th scope="col">Logger</th><th scope="col">Current Level</th><th scope="col">Change Level</th></tr></thead>
         <tbody>
           <tr v-for="logger in loggerEntries" :key="logger.name">
             <td class="break-all font-mono">{{ logger.name }}</td>

@@ -74,11 +74,11 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th>Broker ID</th>
-            <th>Disk usage</th>
-            <th>Port</th>
-            <th>Host</th>
-            <th>Controller</th>
+            <th scope="col">Broker ID</th>
+            <th scope="col">Disk usage</th>
+            <th scope="col">Port</th>
+            <th scope="col">Host</th>
+            <th scope="col">Controller</th>
           </tr>
         </thead>
         <tbody>

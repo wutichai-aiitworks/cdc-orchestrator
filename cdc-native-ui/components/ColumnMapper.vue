@@ -72,7 +72,7 @@ const tgtIdx = (name: string) => effectiveTargetCols.value.findIndex((c) => c.na
 // ── link helpers ──────────────────────────────────────────────────────────
 const links = computed(() => props.modelValue)
 
-const genId = () => `lnk-${Math.random().toString(36).slice(2, 9)}`
+const genId = () => domId("lnk")
 
 const emitLinks = (next: ColumnLink[]) => emit("update:modelValue", next)
 

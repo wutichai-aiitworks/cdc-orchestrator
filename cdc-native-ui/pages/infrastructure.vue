@@ -124,9 +124,9 @@ onMounted(refresh)
       <AppTable v-else>
         <thead>
           <tr>
-            <th>Service</th>
-            <th>State</th>
-            <th>Health</th>
+            <th scope="col">Service</th>
+            <th scope="col">State</th>
+            <th scope="col">Health</th>
           </tr>
         </thead>
         <tbody>

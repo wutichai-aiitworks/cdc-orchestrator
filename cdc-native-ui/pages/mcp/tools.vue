@@ -109,7 +109,7 @@ const copy = async (text: string) => {
             <div v-if="open[t.name]" class="px-4 pb-4 pl-11">
               <table v-if="args(t).length" class="w-full text-xs">
                 <thead class="text-muted-foreground">
-                  <tr><th class="py-1 text-left font-medium">Argument</th><th class="py-1 text-left font-medium">Type</th><th class="py-1 text-left font-medium">Description</th></tr>
+                  <tr><th scope="col" class="py-1 text-left font-medium">Argument</th><th scope="col" class="py-1 text-left font-medium">Type</th><th scope="col" class="py-1 text-left font-medium">Description</th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="a in args(t)" :key="a.name" class="border-t border-border">

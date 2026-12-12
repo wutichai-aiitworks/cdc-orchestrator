@@ -161,10 +161,10 @@ watch(
             <AppTable>
               <thead>
                 <tr>
-                  <th>Column</th>
-                  <th>Type</th>
-                  <th>Key</th>
-                  <th>Nullable</th>
+                  <th scope="col">Column</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Key</th>
+                  <th scope="col">Nullable</th>
                 </tr>
               </thead>
               <tbody>
@@ -201,7 +201,7 @@ watch(
             <AppTable>
               <thead>
                 <tr>
-                  <th v-for="column in dataColumns" :key="column">
+                  <th scope="col" v-for="column in dataColumns" :key="column">
                     <span class="inline-flex items-center gap-1">
                       <KeyRound
                         v-if="inspect?.primary_key.includes(column)"

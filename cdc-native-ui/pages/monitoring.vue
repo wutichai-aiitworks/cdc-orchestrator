@@ -140,7 +140,7 @@ onUnmounted(() => {
           <template #icon><Cable class="h-5 w-5" :stroke-width="1.75" /></template>
         </AppEmptyState>
         <AppTable v-else>
-          <thead><tr><th>Connector</th><th>State</th><th>Tasks</th></tr></thead>
+          <thead><tr><th scope="col">Connector</th><th scope="col">State</th><th scope="col">Tasks</th></tr></thead>
           <tbody>
             <tr v-for="[name, value] in connectorsByUrgency" :key="name" :class="stateOf(value) === 'FAILED' ? 'row-error' : ''">
               <td class="font-mono">{{ name }}</td>

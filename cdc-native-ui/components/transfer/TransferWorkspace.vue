@@ -609,11 +609,11 @@ const slotProps = computed(() => ({
             <table class="w-full text-sm">
               <thead class="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr>
-                  <th class="px-4 py-2 font-medium">Result</th>
-                  <th class="px-4 py-2 font-medium">Started</th>
-                  <th class="hidden px-4 py-2 font-medium sm:table-cell">Duration</th>
-                  <th v-if="tool.output" class="hidden px-4 py-2 font-medium md:table-cell">Output</th>
-                  <th class="w-10 px-2 py-2"><span class="sr-only">Expand</span></th>
+                  <th scope="col" class="px-4 py-2 font-medium">Result</th>
+                  <th scope="col" class="px-4 py-2 font-medium">Started</th>
+                  <th scope="col" class="hidden px-4 py-2 font-medium sm:table-cell">Duration</th>
+                  <th scope="col" v-if="tool.output" class="hidden px-4 py-2 font-medium md:table-cell">Output</th>
+                  <th scope="col" class="w-10 px-2 py-2"><span class="sr-only">Expand</span></th>
                 </tr>
               </thead>
               <tbody>

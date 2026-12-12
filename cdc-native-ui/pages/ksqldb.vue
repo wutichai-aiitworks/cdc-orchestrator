@@ -276,8 +276,8 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th v-for="col in tableColumns" :key="col">{{ col }}</th>
-            <th class="w-20" />
+            <th scope="col" v-for="col in tableColumns" :key="col">{{ col }}</th>
+            <th scope="col" class="w-20" />
           </tr>
         </thead>
         <tbody>
@@ -315,8 +315,8 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th v-for="col in streamColumns" :key="col">{{ col }}</th>
-            <th class="w-20" />
+            <th scope="col" v-for="col in streamColumns" :key="col">{{ col }}</th>
+            <th scope="col" class="w-20" />
           </tr>
         </thead>
         <tbody>
@@ -352,10 +352,10 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th>Query ID</th>
-            <th>State</th>
-            <th v-for="col in queryColumns.filter(c => !['id','queryId','queryID','state','STATE'].includes(c))" :key="col">{{ col }}</th>
-            <th class="w-24" />
+            <th scope="col">Query ID</th>
+            <th scope="col">State</th>
+            <th scope="col" v-for="col in queryColumns.filter(c => !['id','queryId','queryID','state','STATE'].includes(c))" :key="col">{{ col }}</th>
+            <th scope="col" class="w-24" />
           </tr>
         </thead>
         <tbody>
@@ -454,7 +454,7 @@ onMounted(load)
         <AppTable v-if="queryTable" class="text-sm">
           <thead>
             <tr>
-              <th v-for="col in queryTable.columns" :key="col">{{ col }}</th>
+              <th scope="col" v-for="col in queryTable.columns" :key="col">{{ col }}</th>
             </tr>
           </thead>
           <tbody>

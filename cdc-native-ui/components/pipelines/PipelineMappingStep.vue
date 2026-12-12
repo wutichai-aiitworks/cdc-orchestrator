@@ -103,15 +103,15 @@ const {
         <AppTable>
         <thead>
           <tr>
-            <th>Source</th>
-            <th>Target schema</th>
-            <th>Target table</th>
-            <th>Status</th>
-            <th v-if="form.captureMode === 'trigger'" class="whitespace-nowrap">
+            <th scope="col">Source</th>
+            <th scope="col">Target schema</th>
+            <th scope="col">Target table</th>
+            <th scope="col">Status</th>
+            <th scope="col" v-if="form.captureMode === 'trigger'" class="whitespace-nowrap">
               Logical PK
               <span class="ml-1 text-xs font-normal text-surface-400" title="Leave blank to auto-detect from target table PRIMARY KEY">(?)</span>
             </th>
-            <th>Columns</th>
+            <th scope="col">Columns</th>
           </tr>
         </thead>
         <tbody>

@@ -280,14 +280,14 @@ onUnmounted(() => {
       <AppTable v-else>
         <thead>
           <tr>
-            <th class="w-8" />
-            <th>Time</th>
-            <th>Level</th>
-            <th>Phase</th>
-            <th>Action</th>
-            <th>Outcome</th>
-            <th>Pipeline</th>
-            <th>Message</th>
+            <th scope="col" class="w-8" />
+            <th scope="col">Time</th>
+            <th scope="col">Level</th>
+            <th scope="col">Phase</th>
+            <th scope="col">Action</th>
+            <th scope="col">Outcome</th>
+            <th scope="col">Pipeline</th>
+            <th scope="col">Message</th>
           </tr>
         </thead>
         <tbody>

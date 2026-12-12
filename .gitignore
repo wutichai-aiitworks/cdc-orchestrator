@@ -9,3 +9,8 @@ samples/*.sql.gz
 
 # Playwright run artifacts (expected-failure "KNOWN BUG" tests leave error-context.md here)
 test-results/
+
+# UI unit-test coverage (lcov for Sonar)
+coverage/
+# Monaco workers written to a mirrored absolute path by the dev build
+cdc-native-ui/Users/

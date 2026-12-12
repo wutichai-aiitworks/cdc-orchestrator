@@ -52,6 +52,9 @@ export type ColInspect = { cols: SourceTableColumn[]; loading: boolean; error: s
 
 export type LifecycleAction = "start" | "pause" | "resume" | "restart" | "stop"
 
+/** MinIO inside the compose stack's network (default of src/lake.rs); TLS is not used on that network. */
+const DEFAULT_LAKE_ENDPOINT = "http://cdc-lake:9000" // NOSONAR(S5332): in-network service, no TLS by design
+
 export function usePipelinesPage() {
   const {
     fetchProfiles,
@@ -187,7 +190,7 @@ export function usePipelinesPage() {
     lakeZone: "bronze" as LakeZone,
     lakeChangeMode: "changelog" as ChangeMode,
     lakeCatalog: "jdbc" as LakeCatalogType,
-    lakeEndpoint: "http://cdc-lake:9000",
+    lakeEndpoint: DEFAULT_LAKE_ENDPOINT,
     lakeBucket: "lake",
     lakeRegion: "us-east-1",
     lakeAccessKey: "cdcadmin",
@@ -685,7 +688,7 @@ export function usePipelinesPage() {
     if (mapping.column_links) return mapping.column_links
     // Migrate old `columns` array to column_links
     return (mapping.columns || []).map((c) => ({
-      id: `lnk-${Math.random().toString(36).slice(2, 9)}`,
+      id: domId("lnk"),
       sources: c.sources?.length ? c.sources : [c.source].filter(Boolean),
       target: c.target,
       fn: c.transform ?? null,
@@ -1356,7 +1359,7 @@ export function usePipelinesPage() {
       lakeZone: "bronze",
       lakeChangeMode: "changelog",
       lakeCatalog: "jdbc",
-      lakeEndpoint: "http://cdc-lake:9000",
+      lakeEndpoint: DEFAULT_LAKE_ENDPOINT,
       lakeBucket: "lake",
       lakeRegion: "us-east-1",
       lakeAccessKey: "cdcadmin",
@@ -1490,7 +1493,7 @@ export function usePipelinesPage() {
       lakeZone: profile.lake?.zone || "bronze",
       lakeChangeMode: profile.lake?.change_mode || "changelog",
       lakeCatalog: profile.lake?.catalog_type || "jdbc",
-      lakeEndpoint: profile.lake?.connection.endpoint || "http://cdc-lake:9000",
+      lakeEndpoint: profile.lake?.connection.endpoint || DEFAULT_LAKE_ENDPOINT,
       lakeBucket: profile.lake?.connection.bucket || "lake",
       lakeRegion: profile.lake?.connection.region || "us-east-1",
       lakeAccessKey: profile.lake?.connection.access_key === "***" ? "" : (profile.lake?.connection.access_key || "cdcadmin"),

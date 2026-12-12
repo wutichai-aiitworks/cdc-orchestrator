@@ -135,7 +135,7 @@ const ruleExists = computed(() => rules.value.some((r) => r.id === form.id))
 
 const newRule = () => {
   if (!available.value) return
-  Object.assign(form, blankRule(), { id: crypto.randomUUID() })
+  Object.assign(form, blankRule(), { id: randomId() })
   Object.assign(inputs, conditionInputs(form.conditionType))
   showRuleForm.value = true
 }
@@ -317,7 +317,7 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
         <template #icon><Bell class="h-5 w-5" :stroke-width="1.75" /></template>
       </AppEmptyState>
       <AppTable v-else>
-        <thead><tr><th>Time</th><th>Connector</th><th>Transition</th><th>Rule</th><th>Resolution</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Connector</th><th scope="col">Transition</th><th scope="col">Rule</th><th scope="col">Resolution</th></tr></thead>
         <tbody>
           <tr v-for="(event, index) in history" :key="`${event.ts}-${event.connector}-${index}`">
             <td>{{ fmtTime(event.ts) }}</td>
@@ -343,7 +343,7 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
         <AppButton variant="primary" @click="newRule">Create Rule</AppButton>
       </AppEmptyState>
       <AppTable v-else-if="rules.length">
-        <thead><tr><th>Name</th><th>Condition</th><th>Filter</th><th>Channels</th><th>Cooldown</th><th>Status</th><th class="w-24">Actions</th></tr></thead>
+        <thead><tr><th scope="col">Name</th><th scope="col">Condition</th><th scope="col">Filter</th><th scope="col">Channels</th><th scope="col">Cooldown</th><th scope="col">Status</th><th scope="col" class="w-24">Actions</th></tr></thead>
         <tbody>
           <tr v-for="rule in rules" :key="rule.id">
             <td class="font-medium">{{ rule.name }}</td>
@@ -442,7 +442,7 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
         <template #icon><Send class="h-5 w-5" :stroke-width="1.75" /></template>
       </AppEmptyState>
       <AppTable v-else>
-        <thead><tr><th>Time</th><th>Channel</th><th>Rule</th><th>Event</th><th>Outcome</th><th>Attempts</th><th>Detail</th></tr></thead>
+        <thead><tr><th scope="col">Time</th><th scope="col">Channel</th><th scope="col">Rule</th><th scope="col">Event</th><th scope="col">Outcome</th><th scope="col">Attempts</th><th scope="col">Detail</th></tr></thead>
         <tbody>
           <tr v-for="d in deliveries" :key="d.delivery_id">
             <td class="whitespace-nowrap">{{ fmtTime(d.timestamp) }}</td>

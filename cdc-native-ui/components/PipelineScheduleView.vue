@@ -187,13 +187,13 @@ const firstUpId = computed(() => {
     <AppTable>
       <thead>
         <tr>
-          <th class="w-10">#</th>
-          <th>Pipeline</th>
-          <th>Worker</th>
-          <th>Next run</th>
-          <th>Last poll</th>
-          <th>Full refresh</th>
-          <th>Status</th>
+          <th scope="col" class="w-10">#</th>
+          <th scope="col">Pipeline</th>
+          <th scope="col">Worker</th>
+          <th scope="col">Next run</th>
+          <th scope="col">Last poll</th>
+          <th scope="col">Full refresh</th>
+          <th scope="col">Status</th>
         </tr>
       </thead>
       <tbody>

@@ -4,7 +4,7 @@
 // mcp-cdc is optional: when it is not running the page says so instead of failing.
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig(event)
-  const base = String(config.mcpUrl || "http://mcp-cdc:8410").replace(/\/$/, "")
+  const base = String(config.mcpUrl).replace(/\/$/, "")
   const headers: Record<string, string> = {}
   if (config.orchestratorToken) headers.Authorization = `Bearer ${config.orchestratorToken}`
   try {

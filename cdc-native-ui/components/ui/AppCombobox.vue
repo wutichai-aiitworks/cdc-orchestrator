@@ -31,7 +31,7 @@ const GAP = 4
 const EDGE = 8
 const MAX_PANEL = 256 // keeps the old max-h-64 cap when the viewport has room
 const pos = ref({ top: 0, left: 0, width: 0, maxHeight: MAX_PANEL, ready: false })
-const listId = `combo-${Math.random().toString(36).slice(2, 9)}`
+const listId = domId("combo")
 
 const current = computed(() => String(props.modelValue ?? ""))
 

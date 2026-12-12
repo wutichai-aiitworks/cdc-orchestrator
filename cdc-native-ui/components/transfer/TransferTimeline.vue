@@ -229,9 +229,9 @@ const clearRange = () => {
               <table v-if="e.kind === 'profile.updated'" class="w-full">
                 <thead>
                   <tr class="text-left text-muted-foreground">
-                    <th class="pb-1 pr-3 font-medium">Setting</th>
-                    <th class="pb-1 pr-3 font-medium">Before</th>
-                    <th class="pb-1 font-medium">After</th>
+                    <th scope="col" class="pb-1 pr-3 font-medium">Setting</th>
+                    <th scope="col" class="pb-1 pr-3 font-medium">Before</th>
+                    <th scope="col" class="pb-1 font-medium">After</th>
                   </tr>
                 </thead>
                 <tbody>

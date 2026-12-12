@@ -23,7 +23,7 @@ const saving = ref(false)
 const error = ref("")
 const validationErrors = ref<string[]>([])
 
-const newId = () => crypto.randomUUID()
+const newId = () => randomId()
 const emptyPipeline = (): ProcessingPipeline => ({
   id: newId(),
   name: "",

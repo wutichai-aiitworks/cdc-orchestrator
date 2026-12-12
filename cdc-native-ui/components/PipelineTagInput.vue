@@ -17,7 +17,7 @@ const props = defineProps<{
 const emit = defineEmits<{ "update:modelValue": [value: string[]] }>()
 
 const draft = ref("")
-const listId = `tag-suggest-${Math.random().toString(36).slice(2, 8)}`
+const listId = domId("tag-suggest")
 
 const has = (tag: string) => props.modelValue.some((t) => t.toLowerCase() === tag.toLowerCase())
 

@@ -69,7 +69,7 @@ function shutdown(code) {
     process.exit(code)
   }, 8000)
   force.unref()
-  Promise.all(children.map((c) => (c.exitCode !== null || c.signalCode !== null ? null : new Promise((r) => c.once("exit", r))))).then(
+  Promise.all(children.map((c) => (c.exitCode !== null || c.signalCode !== null ? Promise.resolve() : new Promise((r) => c.once("exit", r))))).then(
     () => process.exit(code),
   )
 }

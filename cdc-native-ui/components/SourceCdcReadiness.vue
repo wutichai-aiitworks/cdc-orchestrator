@@ -85,9 +85,9 @@ const copy = async (text: string, what: string) => {
           <table class="w-full text-xs">
             <thead class="text-left text-muted-foreground">
               <tr class="border-b border-border">
-                <th class="px-3 py-2 font-medium">Parameter</th>
-                <th v-for="t in READINESS_TIERS" :key="t" class="px-3 py-2 font-medium">{{ tierLabel(t) }}</th>
-                <th class="px-3 py-2 font-medium">Applies</th>
+                <th scope="col" class="px-3 py-2 font-medium">Parameter</th>
+                <th scope="col" v-for="t in READINESS_TIERS" :key="t" class="px-3 py-2 font-medium">{{ tierLabel(t) }}</th>
+                <th scope="col" class="px-3 py-2 font-medium">Applies</th>
               </tr>
             </thead>
             <tbody>

@@ -488,13 +488,13 @@ const show = (v: string | null | undefined) => (v === null || v === undefined ? 
       <AppTable>
         <thead>
           <tr>
-            <th>Table</th>
-            <th>Started</th>
-            <th>State</th>
-            <th class="text-right">Only in source</th>
-            <th class="text-right">Only in target</th>
-            <th class="text-right">Different</th>
-            <th class="w-24" />
+            <th scope="col">Table</th>
+            <th scope="col">Started</th>
+            <th scope="col">State</th>
+            <th scope="col" class="text-right">Only in source</th>
+            <th scope="col" class="text-right">Only in target</th>
+            <th scope="col" class="text-right">Different</th>
+            <th scope="col" class="w-24" />
           </tr>
         </thead>
         <tbody>
@@ -660,10 +660,10 @@ const show = (v: string | null | undefined) => (v === null || v === undefined ? 
           <AppTable v-if="rows.length || rowsLoading">
             <thead>
               <tr>
-                <th v-for="c in keyColumnsFor(selectedJob, kind)" :key="`k-${c}`">{{ c }}</th>
-                <th v-for="c in valueColumnsFor(selectedJob, kind)" :key="`v-${c}`" class="text-muted-foreground">{{ c }}</th>
-                <th v-if="kind === 'mismatched'">Differences (source → target)</th>
-                <th class="w-28">Check</th>
+                <th scope="col" v-for="c in keyColumnsFor(selectedJob, kind)" :key="`k-${c}`">{{ c }}</th>
+                <th scope="col" v-for="c in valueColumnsFor(selectedJob, kind)" :key="`v-${c}`" class="text-muted-foreground">{{ c }}</th>
+                <th scope="col" v-if="kind === 'mismatched'">Differences (source → target)</th>
+                <th scope="col" class="w-28">Check</th>
               </tr>
             </thead>
             <tbody>

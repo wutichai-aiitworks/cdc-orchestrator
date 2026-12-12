@@ -17,7 +17,8 @@
     "test:sidecars": "for d in sidecar_common pgdump rsync pgcopydb pgloader mongocopy redisshake vectorsync; do (cd docker/$d && python3 -m unittest -q) || exit 1; done",
     "check": "npm run check:openapi && npm run test:unit && npm run test:rust && npm run test:sidecars",
     "test:all": "npm run check && npm run test:api",
-    "test:unit": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test --import ./tests/unit/register-ts.mjs tests/unit/*.test.ts"
+    "test:unit": "node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test --import ./tests/unit/register-ts.mjs tests/unit/*.test.ts",
+    "test:unit:coverage": "mkdir -p coverage && node --no-warnings=MODULE_TYPELESS_PACKAGE_JSON --test --experimental-test-coverage --test-coverage-include=\"cdc-native-ui/**\" --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=coverage/lcov.info --import ./tests/unit/register-ts.mjs tests/unit/*.test.ts"
   },
   "devDependencies": {
     "@playwright/test": "^1.54.2",

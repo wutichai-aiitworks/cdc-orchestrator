@@ -71,11 +71,11 @@ const clients = computed(() => [...new Set(rows.value.map((r) => client(r.actor)
       <table class="w-full text-sm">
         <thead class="text-xs text-muted-foreground">
           <tr class="border-b border-border">
-            <th class="px-4 py-2 text-left font-medium">Time</th>
-            <th class="px-4 py-2 text-left font-medium">Client</th>
-            <th class="px-4 py-2 text-left font-medium">Action</th>
-            <th class="px-4 py-2 text-left font-medium">Pipeline</th>
-            <th class="px-4 py-2 text-left font-medium">Outcome</th>
+            <th scope="col" class="px-4 py-2 text-left font-medium">Time</th>
+            <th scope="col" class="px-4 py-2 text-left font-medium">Client</th>
+            <th scope="col" class="px-4 py-2 text-left font-medium">Action</th>
+            <th scope="col" class="px-4 py-2 text-left font-medium">Pipeline</th>
+            <th scope="col" class="px-4 py-2 text-left font-medium">Outcome</th>
           </tr>
         </thead>
         <tbody>

@@ -108,7 +108,7 @@ const {
       <AppTable>
         <thead>
           <tr>
-            <th
+            <th scope="col"
               v-for="col in ([
                 { key: 'name', label: 'Name' },
                 { key: null, label: 'Source → target' },
@@ -137,8 +137,8 @@ const {
               </button>
               <template v-else>{{ col.label }}</template>
             </th>
-            <th>Status</th>
-            <th class="w-28" />
+            <th scope="col">Status</th>
+            <th scope="col" class="w-28" />
           </tr>
         </thead>
         <tbody>

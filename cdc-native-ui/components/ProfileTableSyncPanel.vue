@@ -880,14 +880,14 @@ defineExpose({ refresh, data, loading })
       <AppTable v-else table-class="min-w-[720px]">
         <thead>
           <tr>
-            <th class="w-8" />
-            <th>Table</th>
-            <th class="min-w-[8rem]">Progress</th>
-            <th>Status</th>
-            <th class="text-right tabular-nums">Source</th>
-            <th class="text-right tabular-nums">Processing</th>
-            <th class="text-right tabular-nums">Target</th>
-            <th class="text-right tabular-nums">Pending</th>
+            <th scope="col" class="w-8" />
+            <th scope="col">Table</th>
+            <th scope="col" class="min-w-[8rem]">Progress</th>
+            <th scope="col">Status</th>
+            <th scope="col" class="text-right tabular-nums">Source</th>
+            <th scope="col" class="text-right tabular-nums">Processing</th>
+            <th scope="col" class="text-right tabular-nums">Target</th>
+            <th scope="col" class="text-right tabular-nums">Pending</th>
           </tr>
         </thead>
         <tbody>

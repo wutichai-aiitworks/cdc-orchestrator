@@ -15,7 +15,7 @@ export const useToast = () => {
   }
 
   const add = (message: string, type: ToastType = "info", duration = 4000) => {
-    const id = crypto.randomUUID()
+    const id = randomId()
     toasts.value.push({ id, message, type, duration })
     setTimeout(() => remove(id), duration)
   }

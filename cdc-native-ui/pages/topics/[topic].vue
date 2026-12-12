@@ -700,13 +700,13 @@ const statsConfigs = computed(() =>
         <AppTable>
           <thead>
             <tr>
-              <th>Partition ID</th>
-              <th>Replicas</th>
-              <th>In-Sync Replicas</th>
-              <th>First Offset</th>
-              <th>Next Offset</th>
-              <th>Message Count</th>
-              <th class="w-10" />
+              <th scope="col">Partition ID</th>
+              <th scope="col">Replicas</th>
+              <th scope="col">In-Sync Replicas</th>
+              <th scope="col">First Offset</th>
+              <th scope="col">Next Offset</th>
+              <th scope="col">Message Count</th>
+              <th scope="col" class="w-10" />
             </tr>
           </thead>
           <tbody>
@@ -1044,8 +1044,8 @@ const statsConfigs = computed(() =>
         <AppTable>
           <thead>
             <tr>
-              <th>Consumer Group</th>
-              <th>Total Lag</th>
+              <th scope="col">Consumer Group</th>
+              <th scope="col">Total Lag</th>
             </tr>
           </thead>
           <tbody>
@@ -1082,9 +1082,9 @@ const statsConfigs = computed(() =>
       <AppTable table-class="table-fixed">
         <thead>
           <tr>
-            <th class="w-[45%]">Key</th>
-            <th>Value</th>
-            <th class="w-24">Action</th>
+            <th scope="col" class="w-[45%]">Key</th>
+            <th scope="col">Value</th>
+            <th scope="col" class="w-24">Action</th>
           </tr>
         </thead>
         <tbody>
@@ -1127,8 +1127,8 @@ const statsConfigs = computed(() =>
         <AppTable table-class="table-fixed">
           <thead>
             <tr>
-              <th class="w-[45%]">Key</th>
-              <th>Value</th>
+              <th scope="col" class="w-[45%]">Key</th>
+              <th scope="col">Value</th>
             </tr>
           </thead>
           <tbody>
@@ -1144,12 +1144,12 @@ const statsConfigs = computed(() =>
         <AppTable>
           <thead>
             <tr>
-              <th>Partition ID</th>
-              <th>Leader</th>
-              <th>Replicas</th>
-              <th>First Offset</th>
-              <th>Next Offset</th>
-              <th>Message Count</th>
+              <th scope="col">Partition ID</th>
+              <th scope="col">Leader</th>
+              <th scope="col">Replicas</th>
+              <th scope="col">First Offset</th>
+              <th scope="col">Next Offset</th>
+              <th scope="col">Message Count</th>
             </tr>
           </thead>
           <tbody>
@@ -1172,8 +1172,8 @@ const statsConfigs = computed(() =>
       <AppTable>
         <thead>
           <tr>
-            <th>Connector</th>
-            <th>State</th>
+            <th scope="col">Connector</th>
+            <th scope="col">State</th>
           </tr>
         </thead>
         <tbody>
@@ -1198,10 +1198,10 @@ const statsConfigs = computed(() =>
       <AppTable>
         <thead>
           <tr>
-            <th>Principal</th>
-            <th>Host</th>
-            <th>Operation</th>
-            <th>Permission</th>
+            <th scope="col">Principal</th>
+            <th scope="col">Host</th>
+            <th scope="col">Operation</th>
+            <th scope="col">Permission</th>
           </tr>
         </thead>
         <tbody>

@@ -208,7 +208,7 @@ const topicLag = computed(() => Object.entries(st.value.lag?.topics || {}).sort(
             <div>
               <AppSectionTitle title="Tables" tag="h3" />
               <table class="data-table mt-2">
-                <thead><tr><th>Table</th><th>Topic</th><th class="text-right">Behind</th></tr></thead>
+                <thead><tr><th scope="col">Table</th><th scope="col">Topic</th><th scope="col" class="text-right">Behind</th></tr></thead>
                 <tbody>
                   <tr v-for="t in sync.topics" :key="t">
                     <td class="font-medium">{{ tableOf(t) }}</td>
@@ -286,7 +286,7 @@ const topicLag = computed(() => Object.entries(st.value.lag?.topics || {}).sort(
           <div v-if="deadLoading && !dead" class="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="h-4 w-4 animate-spin" :stroke-width="1.75" />Loading…</div>
           <AppEmptyState v-else-if="!dead?.items.length" title="No dead letters" description="Every row so far became a document." />
           <table v-else class="data-table">
-            <thead><tr><th>When</th><th>Table</th><th>Offset</th><th>Key</th><th>Problem</th></tr></thead>
+            <thead><tr><th scope="col">When</th><th scope="col">Table</th><th scope="col">Offset</th><th scope="col">Key</th><th scope="col">Problem</th></tr></thead>
             <tbody>
               <tr v-for="(d, i) in dead.items" :key="i">
                 <td class="whitespace-nowrap text-xs text-muted-foreground">{{ ago(d.at) }}</td>

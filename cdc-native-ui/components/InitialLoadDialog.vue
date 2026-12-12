@@ -201,9 +201,9 @@ const tableTone = (state: string) =>
         <table class="w-full text-xs">
           <thead>
             <tr class="text-left text-muted-foreground">
-              <th class="py-1 font-medium">Table</th>
-              <th class="py-1 font-medium">State</th>
-              <th class="py-1 text-right font-medium">Rows</th>
+              <th scope="col" class="py-1 font-medium">Table</th>
+              <th scope="col" class="py-1 font-medium">State</th>
+              <th scope="col" class="py-1 text-right font-medium">Rows</th>
             </tr>
           </thead>
           <tbody>

@@ -296,7 +296,7 @@ onUnmounted(() => {
       <AppTable>
         <thead>
           <tr>
-            <th class="w-10">
+            <th scope="col" class="w-10">
               <input
                 type="checkbox"
                 class="accent-brand-500"
@@ -305,13 +305,13 @@ onUnmounted(() => {
                 @change="toggleAll"
               />
             </th>
-            <th><AppSortHeader label="Topic Name" column="name" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th><AppSortHeader label="Partitions" column="partitions" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th><AppSortHeader label="Out of sync replicas" column="out_of_sync_replicas" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th><AppSortHeader label="Replication Factor" column="replication_factor" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th><AppSortHeader label="Number of messages" column="messages_count" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th><AppSortHeader label="Size" column="size" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
-            <th class="w-12" />
+            <th scope="col"><AppSortHeader label="Topic Name" column="name" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col"><AppSortHeader label="Partitions" column="partitions" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col"><AppSortHeader label="Out of sync replicas" column="out_of_sync_replicas" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col"><AppSortHeader label="Replication Factor" column="replication_factor" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col"><AppSortHeader label="Number of messages" column="messages_count" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col"><AppSortHeader label="Size" column="size" :sort-by="sortBy" :sort-order="sortOrder" @sort="toggleSort" /></th>
+            <th scope="col" class="w-12" />
           </tr>
         </thead>
         <tbody>

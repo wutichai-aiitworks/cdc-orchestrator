@@ -148,6 +148,34 @@ ALL_ISSUES=1 ./sonar.sh
 
 Starts the shared local server on port 9900 when needed (`scripts/sonar-local-up.sh`) and analyses as `hyper-cdc-orchestrator-local`, so the CI project is left alone. CI scans `hyper-cdc-orchestrator` on push.
 
+The scan covers the Rust crates and the Nuxt UI (`cdc-native-ui`). Before scanning, `sonar.sh` runs the UI
+unit tests with coverage (`npm run test:unit:coverage` → `coverage/lcov.info`) and `nuxt prepare`, because
+the UI tsconfig extends `.nuxt/tsconfig.json`. UI coverage is measured on `cdc-native-ui/utils/**`; pages,
+components, composables and the Nitro server are excluded from coverage. They are checked by typecheck,
+build and the UI walk instead.
+
+**New-code baseline.** Sonar runs with SCM off (`sonar.scm.disabled=true`), so it cannot date lines.
+When a directory joins `sonar.sources`, all of its existing issues count as new and the gate fails.
+After the first scan that includes it, pin the baseline, then rescan:
+
+```bash
+SONAR_HOST_URL=http://localhost:9900 scripts/sonar-baseline.sh hyper-cdc-orchestrator-local
+```
+
+The CI project needs the same step once, with a token that has Administer on that project:
+`SONAR_HOST_URL=<ci-sonar> SONAR_TOKEN=... scripts/sonar-baseline.sh hyper-cdc-orchestrator`.
+
+**Recorded UI debt (2026-12-12, 622 issues, 0 vulnerabilities).** The main rules are:
+- `Web:S6853` (162): label not associated with its control;
+- `typescript:S3358` (128): nested ternary;
+- S4624 (42): nested template literal;
+- `Web:S6819` (39): use a native element instead of a role;
+- S3776 (29): cognitive complexity;
+- S1128 (22): unused import.
+
+Fix them as you touch a file. `// NOSONAR(<rule>): <reason>` is used only for intended in-network
+defaults or example values, such as `http://cdc-lake:9000`.
+
 ## Soak test
 
 ```bash

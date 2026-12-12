@@ -231,14 +231,14 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th>Principal</th>
-            <th>Host</th>
-            <th>Resource type</th>
-            <th>Resource</th>
-            <th>Pattern</th>
-            <th>Operation</th>
-            <th>Permission</th>
-            <th class="w-12" />
+            <th scope="col">Principal</th>
+            <th scope="col">Host</th>
+            <th scope="col">Resource type</th>
+            <th scope="col">Resource</th>
+            <th scope="col">Pattern</th>
+            <th scope="col">Operation</th>
+            <th scope="col">Permission</th>
+            <th scope="col" class="w-12" />
           </tr>
         </thead>
         <tbody>

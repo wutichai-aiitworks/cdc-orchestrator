@@ -336,7 +336,8 @@ const SOURCE_COLORS = [
 ]
 const sourceColor = (s: string) => {
   let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
+  // 32-bit wrap-around hash (same values as the former `(h * 31 + c) | 0`).
+  for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) & 0xffffffff
   return SOURCE_COLORS[Math.abs(h) % SOURCE_COLORS.length]
 }
 

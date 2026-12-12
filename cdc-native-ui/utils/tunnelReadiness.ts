@@ -3,6 +3,9 @@
 // (gateway, handshake, a TCP probe through the tunnel), with the site's commands for the rest.
 // Unit-tested in tests/unit/tunnelReadiness.test.ts.
 
+/** Shown in generated example configs when a tunnel has no site address yet (the example in src/wireguard.rs). */
+const EXAMPLE_SITE_ADDRESS = "10.66.1.1/32" // NOSONAR(S1313): example address in a generated config, not a connection target
+
 export type ReadyState = "ok" | "fail" | "pending" | "skip" | "manual"
 export type DbEngine = "postgres" | "redis" | "mongodb" | "mysql" | "ssh" | "rsyncd"
 
@@ -67,7 +70,7 @@ host  replication  cdc_user  ${a}/32  scram-sha-256   # Postgres copy with live 
 sudo systemctl reload postgresql`
     case "redis":
       return `${note}# redis.conf:
-bind 127.0.0.1 ${masquerade ? "<redis-lan-ip>" : ip(t.site_address || "10.66.1.1/32")}
+bind 127.0.0.1 ${masquerade ? "<redis-lan-ip>" : ip(t.site_address || EXAMPLE_SITE_ADDRESS)}
 protected-mode yes
 # a login for the sync (see Redis sync permissions):
 redis-cli ACL SETUSER cdc_writer on '>Strong-Password' '~*' -@all +@write +@read +@connection +select +info +restore
@@ -75,7 +78,7 @@ redis-cli ACL SAVE    # or CONFIG REWRITE`
     case "mongodb":
       return `${note}# mongod.conf:
 net:
-  bindIp: 127.0.0.1,${masquerade ? "<mongo-lan-ip>" : ip(t.site_address || "10.66.1.1/32")}
+  bindIp: 127.0.0.1,${masquerade ? "<mongo-lan-ip>" : ip(t.site_address || EXAMPLE_SITE_ADDRESS)}
 # connect to one member directly (replica-set discovery does not follow the tunnel)
 sudo systemctl restart mongod`
     case "mysql":
@@ -83,7 +86,7 @@ sudo systemctl restart mongod`
 bind-address = 0.0.0.0           # or the LAN / tunnel IP
 mysql -e "CREATE USER 'cdc'@'${a}' IDENTIFIED BY 'Strong-Password'; GRANT SELECT, RELOAD, SHOW DATABASES, REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cdc'@'${a}';"`
     case "rsyncd": {
-      const listen = masquerade ? "<rsync-host-lan-ip>" : ip(t.site_address || "10.66.1.1/32")
+      const listen = masquerade ? "<rsync-host-lan-ip>" : ip(t.site_address || EXAMPLE_SITE_ADDRESS)
       return `${note}# rsync daemon (rsync://, port 873). Not encrypted: serve it on the tunnel address only.
 sudo apt-get install -y rsync          # dnf install rsync / apk add rsync
 sudo tee /etc/rsyncd.conf >/dev/null <<'CONF'
@@ -232,7 +235,7 @@ sudo systemctl restart wg-quick@wg0`
   })
 
   // The last step needs credentials, so it is confirmed where they are entered: in the tool itself.
-  const host = ip(t.site_address || "10.66.1.1/32")
+  const host = ip(t.site_address || EXAMPLE_SITE_ADDRESS)
   steps.push(
     engine === "rsyncd"
       ? {

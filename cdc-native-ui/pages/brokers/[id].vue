@@ -217,11 +217,11 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Error</th>
-            <th>Topics</th>
-            <th>Partitions</th>
-            <th>Size</th>
+            <th scope="col">Name</th>
+            <th scope="col">Error</th>
+            <th scope="col">Topics</th>
+            <th scope="col">Partitions</th>
+            <th scope="col">Size</th>
           </tr>
         </thead>
         <tbody>
@@ -241,9 +241,9 @@ onMounted(load)
                 <AppTable>
                   <thead>
                     <tr>
-                      <th>Topic</th>
-                      <th>Partitions</th>
-                      <th>Size</th>
+                      <th scope="col">Topic</th>
+                      <th scope="col">Partitions</th>
+                      <th scope="col">Size</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -290,9 +290,9 @@ onMounted(load)
       <AppTable table-class="table-fixed">
         <thead>
           <tr>
-            <th class="w-[22%]">Key</th>
-            <th>Value</th>
-            <th class="w-[18%]">
+            <th scope="col" class="w-[22%]">Key</th>
+            <th scope="col">Value</th>
+            <th scope="col" class="w-[18%]">
               <span class="inline-flex items-center gap-1">
                 Source
                 <Info
@@ -302,7 +302,7 @@ onMounted(load)
                 />
               </span>
             </th>
-            <th class="w-[7.5rem]">Action</th>
+            <th scope="col" class="w-[7.5rem]">Action</th>
           </tr>
         </thead>
         <tbody>

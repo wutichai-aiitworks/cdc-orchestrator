@@ -2128,12 +2128,12 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
       <AppTable v-else>
         <thead>
           <tr>
-            <th class="w-8" />
-            <th>Table</th>
-            <th>Schema</th>
-            <th>Status</th>
-            <th>Column diff</th>
-            <th class="w-36" />
+            <th scope="col" class="w-8" />
+            <th scope="col">Table</th>
+            <th scope="col">Schema</th>
+            <th scope="col">Status</th>
+            <th scope="col">Column diff</th>
+            <th scope="col" class="w-36" />
           </tr>
         </thead>
         <tbody>
@@ -2896,12 +2896,12 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
               <table v-else class="w-full min-w-max border-separate border-spacing-0 text-xs">
                 <thead class="sticky top-0 z-10">
                   <tr>
-                    <th
+                    <th scope="col"
                       class="whitespace-nowrap border-b border-r border-surface-700/40 bg-surface-900 px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-surface-500"
                     >
                       #
                     </th>
-                    <th
+                    <th scope="col"
                       v-for="col in viewColumns"
                       :key="col"
                       class="whitespace-nowrap border-b border-r border-surface-700/40 bg-surface-900 px-3 py-2 text-left text-[10px] font-semibold uppercase tracking-wide text-surface-300"

@@ -136,12 +136,12 @@ onMounted(load)
       <AppTable>
         <thead>
           <tr>
-            <th>Subject</th>
-            <th>ID</th>
-            <th>Version</th>
-            <th>Type</th>
-            <th>Compatibility</th>
-            <th class="w-24" />
+            <th scope="col">Subject</th>
+            <th scope="col">ID</th>
+            <th scope="col">Version</th>
+            <th scope="col">Type</th>
+            <th scope="col">Compatibility</th>
+            <th scope="col" class="w-24" />
           </tr>
         </thead>
         <tbody>
