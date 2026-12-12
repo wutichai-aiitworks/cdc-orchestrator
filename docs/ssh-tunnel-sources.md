@@ -202,7 +202,7 @@ docker/dev/deploy.sh        # ./redeploy.sh also (re)starts cdc-sshtunnel
 **Check**
 
 ```bash
-TOKEN=$(docker exec cdc-orchestrator printenv ORCH_API_TOKEN)
+TOKEN=$(docker exec cdc-orchestrator cat /run/secrets/ORCH_API_TOKEN)   # a Compose secret: not visible to printenv
 curl -s -H "Authorization: Bearer $TOKEN" localhost:9788/cdc/ssh-tunnels/capability
 # {"configured":true,"reachable":true,"engine":"ssh","forward_ports":"22000-22999","cloudflared":"cloudflared version …"}
 ```

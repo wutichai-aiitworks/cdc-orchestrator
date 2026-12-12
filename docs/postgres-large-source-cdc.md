@@ -51,7 +51,7 @@ its fix for your platform, followed by a copyable fix script.
 **API:**
 
 ```bash
-TOKEN=$(docker exec cdc-orchestrator printenv ORCH_API_TOKEN)
+TOKEN=$(docker exec cdc-orchestrator cat /run/secrets/ORCH_API_TOKEN)   # a Compose secret: not visible to printenv
 curl -s localhost:9788/cdc/profiles/catalog/source/readiness \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{

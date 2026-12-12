@@ -32,7 +32,7 @@ Cloudflare), ADR 0014 (start position), ADR 0019 (readiness check).
 **Go / no-go:** go once every item below is ticked.
 
 - [ ] Code committed, CI green, images pushed and pinned in `images.env`
-- [ ] Staging rehearsal of the full runbook on production-sized data (§4), with source metrics recorded
+- [ ] Staging rehearsal of the full runbook on production-sized data (§4), with source metrics recorded: [staging-rehearsal-checklist.md](staging-rehearsal-checklist.md), signed off (it also covers the Cloudflare tunnel, the DLQ exit gate and the alert checks)
 - [ ] Readiness check `ready: true` on the production source (no `fail`)
 - [ ] Source disk headroom ≥ (peak WAL rate × planned load time × 2)
 - [ ] Redis: PSYNC allowed on the source, and memory headroom checked (§2.2)
