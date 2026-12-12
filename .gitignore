@@ -14,3 +14,7 @@ test-results/
 coverage/
 # Monaco workers written to a mirrored absolute path by the dev build
 cdc-native-ui/Users/
+
+# Per-developer env overrides (may hold secrets); copy from .env.example where one exists
+.env_local
+**/.env_local
