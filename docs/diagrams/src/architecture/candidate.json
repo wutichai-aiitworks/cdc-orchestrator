@@ -3,7 +3,7 @@
   "diagram_type": "architecture",
   "meta": {
     "title": "Hyper CDC — Local Dev Stack and Production Deployment",
-    "output": ".archify/architecture-docker-stacks-20261212-103108/docker-stacks.html",
+    "output": "docs/diagrams/architecture.html",
     "locale": "en",
     "quality_profile": "showcase",
     "repository": {

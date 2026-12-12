@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cdc-orchestrator diagrams</title>
+<style>
+:root { color-scheme: light dark; --bg:#f7f7f8; --fg:#1b1d22; --mut:#6b7080; --card:#fff; --bd:#e3e4e8; --acc:#2563eb; }
+@media (prefers-color-scheme: dark) { :root { --bg:#111317; --fg:#e8e9ec; --mut:#9097a6; --card:#1a1d23; --bd:#2a2e36; --acc:#6ea0ff; } }
+* { box-sizing:border-box }
+body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg) }
+main { max-width:1100px; margin:0 auto; padding:40px 24px 64px }
+h1 { font-size:26px; margin:0 0 4px } h1 + p { color:var(--mut); margin:0 0 32px }
+h2 { font-size:17px; margin:32px 0 2px } h2 small { color:var(--mut); font-weight:400; font-size:13px }
+section > p { color:var(--mut); margin:0 0 12px; font-size:13.5px }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:10px; margin-top:10px }
+.card { display:flex; flex-direction:column; gap:4px; padding:12px 14px; background:var(--card); border:1px solid var(--bd);
+        border-radius:10px; text-decoration:none; color:inherit; transition:border-color .15s, transform .15s }
+a.card:hover { border-color:var(--acc); transform:translateY(-1px) }
+.card .t { font-weight:600; font-size:14px } .card .m { color:var(--mut); font-size:12.5px }
+.card.off { opacity:.6 }
+</style></head>
+<body><main>
+<h1>cdc-orchestrator diagrams</h1>
+<p>1 diagram. Each opens offline in the browser. Sources: <code>src/</code>; how to update: <code>README.md</code>.</p>
+<section><h2>Current architecture <small>1</small></h2><p>The system as the code stands (updated at the end of every task).</p><div class="grid"><a class="card" href="architecture.html"><span class="t">Hyper CDC — Local Dev Stack and Production Deployment</span><span class="m">architecture · 2026-12-12</span></a></div></section>
+</main></body></html>
