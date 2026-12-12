@@ -9,7 +9,7 @@
     "repository": {
       "url": "git@github-aiitworks:wutichai-aiitworks/cdc-orchestrator.git",
       "link_mode": "local-only",
-      "revision": "026d495859b668af05a63c5b73fc87574c5b9970"
+      "revision": "057ee6627589fc4907a9972a34148c8e505079c8"
     }
   },
   "layout": {
@@ -533,11 +533,12 @@
     },
     {
       "dot": "emerald",
-      "title": "Health and alerts (ADR 0024)",
+      "title": "Health, alerts and metrics (ADR 0024/0025)",
       "items": [
         "/health = liveness; /ready = rqlite + Connect + watcher (503)",
         "Slot watch: WAL above N GB, wal_status unreserved / lost",
-        "Tunnel watch: SSH / WireGuard down for N minutes"
+        "Tunnel watch: SSH / WireGuard down for N minutes",
+        "/cdc/metrics: slot bytes, tunnels, notify, 5xx; JSON logs + x-request-id"
       ]
     }
   ]
