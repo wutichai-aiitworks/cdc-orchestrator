@@ -77,10 +77,10 @@ const line = computed(() => versionLine(versions.value, props.profile.pattern ==
         </button>
       </div>
       <div class="flex shrink-0 gap-1" @click.stop>
-        <button type="button" class="icon-button h-8 w-8" :title="profile.status === 'draft' ? 'Continue setup' : 'Edit'" @click="emit('edit')">
+        <button type="button" class="icon-button h-8 w-8" :title="profile.status === 'draft' ? 'Continue setup' : 'Edit'" :aria-label="profile.status === 'draft' ? 'Continue setup' : 'Edit'" @click="emit('edit')">
           <Pencil class="h-4 w-4" :stroke-width="1.75" />
         </button>
-        <button type="button" class="icon-button h-8 w-8 text-red-500" title="Delete" @click="emit('delete')">
+        <button type="button" class="icon-button h-8 w-8 text-red-500" title="Delete" aria-label="Delete" @click="emit('delete')">
           <Trash2 class="h-4 w-4" :stroke-width="1.75" />
         </button>
       </div>

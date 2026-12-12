@@ -59,7 +59,7 @@ watch(
 <template>
   <Teleport to="body">
     <Transition name="modal">
-      <div v-if="open" class="modal-overlay" @click.self="close">
+      <div v-if="open" class="modal-overlay" v-modal="close" @click.self="close">
         <div
           class="modal-panel flex max-h-[92vh] w-full max-w-6xl flex-col gap-0 overflow-hidden p-0 animate-slide-up"
           role="dialog"

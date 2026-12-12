@@ -155,15 +155,26 @@ const save = async () => {
   }
 }
 
-const removePipeline = async () => {
-  if (!selectedId.value || !confirm(`Delete ${draft.value.name || "this pipeline"}?`)) return
+// Delete asks first in the app's own dialog (not the browser's confirm()).
+const confirmDelete = ref(false)
+const deleting = ref(false)
+const removePipeline = () => {
+  if (selectedId.value) confirmDelete.value = true
+}
+const confirmRemovePipeline = async () => {
+  if (!selectedId.value) return
+  deleting.value = true
   try {
     await api.deletePipeline(selectedId.value)
     toast.success("Processing pipeline deleted.")
+    confirmDelete.value = false
     createNew()
     await load()
   } catch (cause: any) {
+    confirmDelete.value = false
     error.value = formatApiError(cause, "Failed to delete processing pipeline")
+  } finally {
+    deleting.value = false
   }
 }
 
@@ -355,5 +366,15 @@ onMounted(load)
         </section>
       </div>
     </section>
+    <AppConfirmDialog
+      v-model:open="confirmDelete"
+      :title="`Delete ${draft.name || 'this processing pipeline'}?`"
+      confirm-label="Delete"
+      danger
+      :loading="deleting"
+      @confirm="confirmRemovePipeline"
+    >
+      This removes the saved configuration. Kafka topics are not touched.
+    </AppConfirmDialog>
   </div>
 </template>

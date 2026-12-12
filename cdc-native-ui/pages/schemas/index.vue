@@ -178,6 +178,7 @@ onMounted(load)
                 <button
                   type="button"
                   title="Delete subject"
+                  aria-label="Delete subject"
                   class="invisible icon-button text-red-500 group-hover:visible"
                   @click="pendingDelete = item"
                 >

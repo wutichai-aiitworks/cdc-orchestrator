@@ -403,7 +403,7 @@ const configRows = computed(() => [
                 <span v-if="recentlyChanged(side.v)" class="rounded bg-brand-500/10 px-1 text-[10px] font-medium text-primary">updated</span>
               </span>
             </template>
-            <button type="button" class="icon-button h-6 w-6" title="Read the database versions again" :disabled="versionsBusy" @click="refreshVersions">
+            <button type="button" class="icon-button h-6 w-6" title="Read the database versions again" aria-label="Read the database versions again" :disabled="versionsBusy" @click="refreshVersions">
               <RefreshVersionsIcon class="h-3.5 w-3.5" :class="versionsBusy && 'animate-spin'" :stroke-width="1.75" />
             </button>
           </div>

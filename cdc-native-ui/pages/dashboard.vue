@@ -58,7 +58,7 @@ onMounted(refresh)
 <template>
   <div class="page-container max-w-7xl">
     <AppPageHeader
-      title="Dashboard"
+      title="Kafka cluster overview"
       description="Cluster metrics for brokers, topics, partitions, production, and consumption."
     >
       <AppButton :disabled="loading" @click="refresh">

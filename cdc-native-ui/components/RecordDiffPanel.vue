@@ -480,7 +480,7 @@ const show = (v: string | null | undefined) => (v === null || v === undefined ? 
     <section>
       <div class="mb-2 flex items-center justify-between">
         <h3 class="text-sm font-semibold text-foreground">Verify runs</h3>
-        <button type="button" class="icon-button" title="Refresh" :disabled="jobsLoading" @click="loadJobs">
+        <button type="button" class="icon-button" title="Refresh" aria-label="Refresh" :disabled="jobsLoading" @click="loadJobs">
           <RefreshCw class="h-4 w-4" :class="jobsLoading ? 'animate-spin' : ''" :stroke-width="1.75" />
         </button>
       </div>
@@ -539,14 +539,14 @@ const show = (v: string | null | undefined) => (v === null || v === undefined ? 
             </template>
             <td>
               <div class="flex items-center justify-end gap-1" @click.stop>
-                <button v-if="isActive(job)" type="button" class="icon-button" title="Cancel" @click="cancelJob(job)">
+                <button v-if="isActive(job)" type="button" class="icon-button" title="Cancel" aria-label="Cancel" @click="cancelJob(job)">
                   <Ban class="h-4 w-4" :stroke-width="1.75" />
                 </button>
                 <template v-else>
-                  <button type="button" class="icon-button" title="Run again with the same settings" :disabled="starting" @click="start(job)">
+                  <button type="button" class="icon-button" title="Run again with the same settings" aria-label="Run again with the same settings" :disabled="starting" @click="start(job)">
                     <RotateCcw class="h-4 w-4" :stroke-width="1.75" />
                   </button>
-                  <button type="button" class="icon-button text-red-500" title="Delete" @click="pendingDelete = job">
+                  <button type="button" class="icon-button text-red-500" title="Delete" aria-label="Delete" @click="pendingDelete = job">
                     <Trash2 class="h-4 w-4" :stroke-width="1.75" />
                   </button>
                 </template>

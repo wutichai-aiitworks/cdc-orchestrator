@@ -113,7 +113,7 @@ const submit = async () => {
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay" @click.self="close">
+  <div v-if="open" class="modal-overlay" v-modal="close" @click.self="close">
     <div class="flex max-h-[90vh] w-full max-w-3xl flex-col rounded-xl border border-border bg-card shadow-2xl">
       <div class="border-b border-border px-5 py-4">
         <h3 class="flex items-center gap-2 text-base font-semibold text-foreground">

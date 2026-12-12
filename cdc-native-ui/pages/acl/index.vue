@@ -196,25 +196,25 @@ onMounted(load)
       <div v-if="activeFilters > 0" class="mt-3 flex flex-wrap gap-2">
         <span v-if="filterResourceType" class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-0.5 text-xs text-brand-400">
           Type: {{ filterResourceType }}
-          <button type="button" class="hover:text-brand-300" @click="filterResourceType = ''; load()">
+          <button type="button" class="hover:text-brand-300" aria-label="Clear type filter" @click="filterResourceType = ''; load()">
             <X class="h-3 w-3" />
           </button>
         </span>
         <span v-if="filterOperation" class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-0.5 text-xs text-brand-400">
           Op: {{ filterOperation.toUpperCase() }}
-          <button type="button" class="hover:text-brand-300" @click="filterOperation = ''; load()">
+          <button type="button" class="hover:text-brand-300" aria-label="Clear operation filter" @click="filterOperation = ''; load()">
             <X class="h-3 w-3" />
           </button>
         </span>
         <span v-if="filterPermission" class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-0.5 text-xs text-brand-400">
           Permission: {{ filterPermission.toUpperCase() }}
-          <button type="button" class="hover:text-brand-300" @click="filterPermission = ''; load()">
+          <button type="button" class="hover:text-brand-300" aria-label="Clear permission filter" @click="filterPermission = ''; load()">
             <X class="h-3 w-3" />
           </button>
         </span>
         <span v-if="filterPatternType" class="inline-flex items-center gap-1 rounded-lg bg-brand-500/10 px-2 py-0.5 text-xs text-brand-400">
           Pattern: {{ filterPatternType.toUpperCase() }}
-          <button type="button" class="hover:text-brand-300" @click="filterPatternType = ''; load()">
+          <button type="button" class="hover:text-brand-300" aria-label="Clear pattern filter" @click="filterPatternType = ''; load()">
             <X class="h-3 w-3" />
           </button>
         </span>
@@ -257,7 +257,7 @@ onMounted(load)
               </span>
             </td>
             <td>
-              <button type="button" class="icon-button text-red-500" title="Delete ACL" @click="pending = row">
+              <button type="button" class="icon-button text-red-500" title="Delete ACL" aria-label="Delete ACL" @click="pending = row">
                 <Trash2 class="h-4 w-4" :stroke-width="1.75" />
               </button>
             </td>

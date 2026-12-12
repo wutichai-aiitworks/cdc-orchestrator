@@ -111,7 +111,7 @@ const portPlaceholder = computed(() => String(SMTP_DEFAULT_PORT[form.settings.sm
 
 <template>
   <Teleport to="body">
-    <div class="modal-overlay" @click.self="emit('close')">
+    <div class="modal-overlay" v-modal="() => emit('close')" @click.self="emit('close')">
       <section class="auth-card flex max-h-[90vh] w-full max-w-2xl flex-col bg-card p-0" role="dialog" aria-modal="true">
         <header class="border-b border-border px-5 py-4">
           <h2 class="section-title mb-0">{{ isEdit ? "Edit channel" : "New notification channel" }}</h2>

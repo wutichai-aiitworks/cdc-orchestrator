@@ -184,7 +184,7 @@ const runCreate = async () => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-connector-title"
-      @click.self="emit('close')"
+      v-modal="() => emit('close')" @click.self="emit('close')"
     >
       <section class="auth-card flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden bg-card p-5 animate-slide-up">
         <div class="mb-4 flex items-center justify-between gap-3">

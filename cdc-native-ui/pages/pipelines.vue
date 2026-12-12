@@ -3916,6 +3916,7 @@ onUnmounted(() => {
                       type="button"
                       class="icon-button"
                       :title="profile.status === 'draft' ? 'Continue setup' : 'Edit'"
+                      :aria-label="profile.status === 'draft' ? 'Continue setup' : 'Edit'"
                       @click="openEdit(profile)"
                     >
                       <Pencil class="h-4 w-4" :stroke-width="1.75" />
@@ -3924,6 +3925,7 @@ onUnmounted(() => {
                       type="button"
                       class="icon-button text-red-500"
                       title="Delete"
+                      aria-label="Delete"
                       @click="pendingDelete = profile"
                     >
                       <Trash2 class="h-4 w-4" :stroke-width="1.75" />

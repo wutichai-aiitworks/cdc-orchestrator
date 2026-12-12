@@ -280,7 +280,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
           ref="headerMenuBtnRef"
           type="button"
           class="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-          @click="openHeaderMenu"
+          aria-label="Consumer group actions" aria-haspopup="menu" @click="openHeaderMenu"
         >
           <MoreVertical class="h-4 w-4" :stroke-width="1.75" />
         </button>
@@ -400,7 +400,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
                 type="button"
                 class="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border border-border text-xs text-muted-foreground transition-colors"
                 :class="expandedTopics.has(grp.topic) ? 'border-brand-500 bg-brand-500/10 text-brand-400' : ''"
-                @click.stop="toggleTopic(grp.topic)"
+                :aria-label="`${expandedTopics.has(grp.topic) ? 'Collapse' : 'Expand'} partitions of ${grp.topic}`" :aria-expanded="expandedTopics.has(grp.topic)" @click.stop="toggleTopic(grp.topic)"
               >
                 <component :is="expandedTopics.has(grp.topic) ? ChevronDown : ChevronRight" class="h-3 w-3" :stroke-width="2" />
               </button>
@@ -419,6 +419,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
               <button
                 type="button"
                 title="Peek last message"
+                aria-label="Peek last message"
                 class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-surface-400 hover:bg-accent hover:text-brand-400"
                 @click.stop="peekTopic = grp.topic"
               >
@@ -427,6 +428,7 @@ onUnmounted(() => { if (timer) clearInterval(timer) })
               <button
                 type="button"
                 title="Delete Offsets"
+                aria-label="Delete Offsets"
                 class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-red-500 hover:bg-red-500/10"
                 @click.stop="pendingDeleteOffsets = grp.topic"
               >

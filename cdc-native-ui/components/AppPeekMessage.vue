@@ -86,7 +86,7 @@ watch(() => props.topic, (t) => { if (t) load() }, { immediate: true })
       class="modal-overlay overflow-hidden overscroll-none"
       role="dialog"
       aria-modal="true"
-      @click.self="emit('close')"
+      v-modal="() => emit('close')" @click.self="emit('close')"
       @wheel="onOverlayWheel"
     >
       <section class="flex max-h-[min(90vh,calc(100dvh-2rem))] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl animate-slide-up">
@@ -102,12 +102,13 @@ watch(() => props.topic, (t) => { if (t) load() }, { immediate: true })
             type="button"
             class="icon-button"
             title="Refresh"
+            aria-label="Refresh"
             :disabled="loading"
             @click="load"
           >
             <RefreshCw class="h-4 w-4" :class="{ 'animate-spin': loading }" :stroke-width="1.75" />
           </button>
-          <button type="button" class="icon-button" title="Close" @click="emit('close')">
+          <button type="button" class="icon-button" title="Close" aria-label="Close" @click="emit('close')">
             <X class="h-4 w-4" :stroke-width="1.75" />
           </button>
         </div>

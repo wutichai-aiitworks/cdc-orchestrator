@@ -288,6 +288,7 @@ onMounted(load)
                 <button
                   type="button"
                   title="Drop table"
+                  aria-label="Drop table"
                   class="icon-button text-red-500 hover:bg-red-500/10"
                   @click="pendingDrop = { type: 'TABLE', name: entityName(row) }"
                 >
@@ -326,6 +327,7 @@ onMounted(load)
                 <button
                   type="button"
                   title="Drop stream"
+                  aria-label="Drop stream"
                   class="icon-button text-red-500 hover:bg-red-500/10"
                   @click="pendingDrop = { type: 'STREAM', name: entityName(row) }"
                 >
@@ -383,6 +385,7 @@ onMounted(load)
                 <button
                   type="button"
                   title="Explain query"
+                  aria-label="Explain query"
                   class="icon-button hover:bg-blue-500/10 hover:text-blue-400"
                   @click="openExplain(queryId(row))"
                 >
@@ -391,6 +394,7 @@ onMounted(load)
                 <button
                   type="button"
                   title="Terminate query"
+                  aria-label="Terminate query"
                   class="icon-button text-red-500 hover:bg-red-500/10"
                   @click="pendingTerminate = queryId(row)"
                 >
@@ -441,7 +445,7 @@ onMounted(load)
       </div>
 
       <!-- Result -->
-      <div v-if="queryError" class="alert-error">{{ queryError }}</div>
+      <AppStateBlock v-if="queryError" kind="error" :message="queryError" />
       <div v-if="queryResult">
         <div class="mb-2 text-xs font-medium text-surface-400">
           Result
@@ -477,12 +481,12 @@ onMounted(load)
         class="modal-overlay"
         role="dialog"
         aria-modal="true"
-        @click.self="explainQueryId = null"
+        v-modal="() => (explainQueryId = null)" @click.self="explainQueryId = null"
       >
         <section class="auth-card flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden animate-slide-up">
           <div class="mb-3 flex items-center justify-between gap-3">
             <h2 class="section-title">Explain: {{ explainQueryId }}</h2>
-            <button type="button" class="icon-button" @click="explainQueryId = null">
+            <button type="button" class="icon-button" aria-label="Close" @click="explainQueryId = null">
               <X class="h-4 w-4" :stroke-width="1.75" />
             </button>
           </div>

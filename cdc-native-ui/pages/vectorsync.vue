@@ -112,7 +112,7 @@ const versionNote = computed(() => {
 
     <!-- detail -->
     <template v-else-if="mode === 'detail'">
-      <p v-if="error && !current" class="alert-error text-sm">{{ error }}</p>
+      <AppStateBlock v-if="error && !current" kind="error" :message="error" />
       <AppStateBlock v-else-if="!current" kind="loading" message="Loading…" />
       <VsDetail
         v-else
@@ -130,7 +130,7 @@ const versionNote = computed(() => {
         <span v-if="versionNote" class="hidden text-xs text-muted-foreground md:inline" :title="'pydebeziumai is a first release; this feature uses only its document builder and PGVector adapter, with delivery handled by the sidecar (ADR 0018).'">
           <FlaskConical class="mr-1 inline h-3.5 w-3.5" :stroke-width="1.75" />{{ versionNote }}
         </span>
-        <button type="button" class="icon-button" title="Refresh" @click="refresh"><RefreshCw class="h-4 w-4" :stroke-width="1.75" /></button>
+        <button type="button" class="icon-button" title="Refresh" aria-label="Refresh" @click="refresh"><RefreshCw class="h-4 w-4" :stroke-width="1.75" /></button>
         <button type="button" class="btn-primary w-auto" :disabled="capability?.sidecar_ready === false" @click="router.push({ query: { new: '1' } })"><Plus class="h-4 w-4" :stroke-width="1.75" />New sync</button>
       </AppPageHeader>
 
@@ -139,7 +139,7 @@ const versionNote = computed(() => {
         <p class="mt-1 text-xs">{{ capability.hint }} <span class="font-mono">{{ capability.error }}</span></p>
       </div>
       <p v-else-if="!sidecarReady && syncs.length" class="alert-warning text-sm">Live status is unavailable — the sidecar did not answer. Syncs resume when it is back.</p>
-      <p v-if="error" class="alert-error text-sm">{{ error }}</p>
+      <AppStateBlock v-if="error" kind="error" :message="error" />
 
       <AppStateBlock v-if="loading" kind="loading" message="Loading…" />
 

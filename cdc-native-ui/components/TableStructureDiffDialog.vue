@@ -138,7 +138,7 @@ watch(
       class="modal-overlay overflow-hidden overscroll-none"
       role="dialog"
       aria-modal="true"
-      @click.self="close"
+      v-modal="close" @click.self="close"
       @wheel="onOverlayWheel"
     >
       <section class="flex h-[min(90vh,calc(100dvh-2rem))] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-border bg-card p-5 shadow-2xl animate-slide-up">

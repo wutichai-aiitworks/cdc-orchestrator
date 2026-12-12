@@ -74,7 +74,7 @@ const send = async () => {
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay" @click.self="close">
+  <div v-if="open" class="modal-overlay" v-modal="close" @click.self="close">
     <div class="flex max-h-[90vh] w-full max-w-2xl flex-col rounded-xl border border-border bg-card shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="pd-send-title">
       <div class="border-b border-border p-5">
         <h3 id="pd-send-title" class="text-base font-semibold text-foreground">Send dump file via SFTP</h3>

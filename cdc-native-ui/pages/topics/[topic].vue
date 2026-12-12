@@ -545,6 +545,7 @@ const statsConfigs = computed(() =>
         class="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
         :disabled="actionLoading"
         title="Topic actions"
+        aria-label="Topic actions"
         @click="toggleActionsMenu"
       >
         <MoreVertical class="h-4 w-4" :stroke-width="1.75" />
@@ -1225,10 +1226,10 @@ const statsConfigs = computed(() =>
     </AppCard>
 
     <!-- ── PRODUCE MESSAGE MODAL ─────────────────────────────────────────── -->
-    <div v-if="showProduce" class="modal-overlay" @click.self="showProduce = false">      <div class="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl">
+    <div v-if="showProduce" class="modal-overlay" v-modal="() => (showProduce = false)" @click.self="showProduce = false">      <div class="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl">
         <div class="mb-4 flex items-center justify-between">
           <h2 class="text-base font-semibold">Produce Message to <span class="font-mono text-brand-400">{{ topic }}</span></h2>
-          <button type="button" class="text-muted-foreground hover:text-foreground" @click="showProduce = false">
+          <button type="button" class="text-muted-foreground hover:text-foreground" aria-label="Close" @click="showProduce = false">
             <X class="h-5 w-5" :stroke-width="1.75" />
           </button>
         </div>
@@ -1263,11 +1264,11 @@ const statsConfigs = computed(() =>
     </div>
 
     <!-- ── COPY TOPIC MODAL ──────────────────────────────────────────────── -->
-    <div v-if="showCopyModal" class="modal-overlay" @click.self="showCopyModal = false">
+    <div v-if="showCopyModal" class="modal-overlay" v-modal="() => (showCopyModal = false)" @click.self="showCopyModal = false">
       <div class="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
         <div class="mb-4 flex items-center justify-between">
           <h2 class="text-base font-semibold">Copy topic <span class="font-mono text-brand-400">{{ topic }}</span></h2>
-          <button type="button" class="text-muted-foreground hover:text-foreground" @click="showCopyModal = false">
+          <button type="button" class="text-muted-foreground hover:text-foreground" aria-label="Close" @click="showCopyModal = false">
             <X class="h-5 w-5" :stroke-width="1.75" />
           </button>
         </div>

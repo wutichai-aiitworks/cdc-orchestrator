@@ -149,7 +149,7 @@ onMounted(refresh)
   </div>
 
   <Teleport to="body">
-    <div v-if="pendingAction" class="modal-overlay" @click.self="pendingAction = null">
+    <div v-if="pendingAction" class="modal-overlay" v-modal="() => (pendingAction = null)" @click.self="pendingAction = null">
       <section class="auth-card w-full max-w-md bg-card p-5" role="alertdialog" aria-modal="true">
         <h2 class="section-title">Confirm Runtime Action</h2>
         <p class="mt-2 text-sm text-muted-foreground">

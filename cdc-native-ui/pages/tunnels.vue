@@ -427,7 +427,7 @@ const DOT: Record<string, string> = { ok: "bg-emerald-500", warn: "bg-amber-500"
             </div>
             <div class="relative mt-2 pl-7">
               <pre class="overflow-x-auto rounded-md border border-border bg-muted p-2.5 pr-10 font-mono text-[11px] leading-relaxed text-foreground">{{ st.commands }}</pre>
-              <button type="button" class="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground" title="Copy" @click="copy(st.commands, 'Commands')">
+              <button type="button" class="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground" title="Copy" aria-label="Copy" @click="copy(st.commands, 'Commands')">
                 <Copy class="h-3.5 w-3.5" :stroke-width="1.75" />
               </button>
             </div>

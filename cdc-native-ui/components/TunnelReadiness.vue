@@ -107,7 +107,7 @@ const STATE_TEXT = { ok: "Done", fail: "Not ready", pending: "Waiting on an earl
                 <summary class="cursor-pointer list-none text-xs font-medium text-primary hover:underline">Commands for the site</summary>
                 <div class="relative mt-1.5">
                   <pre class="overflow-x-auto rounded-md border border-border bg-background p-2.5 pr-10 font-mono text-[11px] leading-relaxed text-foreground">{{ s.commands }}</pre>
-                  <button type="button" class="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" title="Copy" @click="copy(s.commands!)">
+                  <button type="button" class="absolute right-1.5 top-1.5 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" title="Copy" aria-label="Copy" @click="copy(s.commands!)">
                     <Copy class="h-3.5 w-3.5" :stroke-width="1.75" />
                   </button>
                 </div>

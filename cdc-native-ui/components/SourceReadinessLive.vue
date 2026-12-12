@@ -71,7 +71,7 @@ const copy = async (text: string, what: string) => {
       </AppButton>
     </div>
 
-    <p v-if="error" class="alert-error text-sm">{{ error }}</p>
+    <AppStateBlock v-if="error" kind="error" :message="error" />
 
     <template v-if="report">
       <div class="flex flex-wrap items-center gap-2 text-xs">

@@ -151,7 +151,7 @@ const topicLag = computed(() => Object.entries(st.value.lag?.topics || {}).sort(
         <button v-else type="button" class="btn-secondary w-auto" :disabled="!!busy" @click="act('resume')"><Play class="h-4 w-4" :stroke-width="1.75" />Resume</button>
         <button type="button" class="btn-secondary w-auto" :disabled="!!busy" @click="confirmRebuild = true"><Hammer class="h-4 w-4" :stroke-width="1.75" />Rebuild</button>
         <button type="button" class="btn-secondary w-auto" @click="emit('edit')"><Pencil class="h-4 w-4" :stroke-width="1.75" />Edit</button>
-        <button type="button" class="icon-button" title="Delete" @click="confirmDelete = true"><Trash2 class="h-4 w-4" :stroke-width="1.75" /></button>
+        <button type="button" class="icon-button" title="Delete" aria-label="Delete" @click="confirmDelete = true"><Trash2 class="h-4 w-4" :stroke-width="1.75" /></button>
       </div>
     </section>
 
@@ -250,7 +250,7 @@ const topicLag = computed(() => Object.entries(st.value.lag?.topics || {}).sort(
             </button>
           </form>
           <p class="text-xs text-muted-foreground">Uses the same model and collection your agents use — a quick way to check that retrieval returns the right rows.</p>
-          <p v-if="searchError" class="alert-error text-sm">{{ searchError }}</p>
+          <AppStateBlock v-if="searchError" kind="error" :message="searchError" />
           <p v-if="hits && !hits.length" class="text-sm text-muted-foreground">No documents yet.</p>
           <p v-if="hits?.length" class="text-xs text-muted-foreground">{{ hits.length }} results in {{ took }} ms</p>
           <ol v-if="hits?.length" class="space-y-2">

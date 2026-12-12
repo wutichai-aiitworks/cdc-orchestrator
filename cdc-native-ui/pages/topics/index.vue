@@ -344,6 +344,7 @@ onUnmounted(() => {
                   v-if="!item.internal"
                   type="button"
                   title="Peek last message"
+                  aria-label="Peek last message"
                   class="invisible icon-button text-surface-400 hover:text-brand-400 group-hover:visible"
                   @click.stop="peekTopic = item.name"
                 >

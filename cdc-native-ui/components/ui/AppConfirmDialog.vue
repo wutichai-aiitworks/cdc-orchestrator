@@ -18,7 +18,7 @@ const close = () => {
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay" @click.self="close">
+  <div v-if="open" class="modal-overlay" v-modal="close" @click.self="close">
     <div class="w-full max-w-sm rounded-xl border border-border bg-card p-5 shadow-2xl">
       <h3 class="text-base font-semibold text-foreground">{{ title }}</h3>
       <div class="mt-3 text-sm text-muted-foreground">

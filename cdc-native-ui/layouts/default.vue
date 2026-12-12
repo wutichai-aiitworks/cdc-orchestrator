@@ -56,7 +56,14 @@ const mounted = ref(false)
 let capabilityTimer: ReturnType<typeof setInterval> | null = null
 
 type NavItem = { label: string; icon: Component; to?: string; feature?: string; children?: NavItem[] }
-type NavGroup = { label: string; items: NavItem[]; /** Folds under its header (closed by default). */ collapsible?: boolean }
+type NavGroup = {
+  label: string
+  items: NavItem[]
+  /** Folds under its header (closed by default). */
+  collapsible?: boolean
+  /** Transport-level tools: set apart under a divider at the bottom of the menu. */
+  advanced?: boolean
+}
 
 const navGroups: NavGroup[] = [
   {
@@ -88,6 +95,18 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
+    // Is everything healthy, and what happened? Alerts sit next to the pages they explain.
+    label: "Monitor",
+    collapsible: true,
+    items: [
+      { label: "Monitoring", to: "/monitoring", icon: Gauge },
+      { label: "Alerts", to: "/alerts", icon: Bell },
+      { label: "Logs", to: "/logs", icon: ScrollText },
+      { label: "Sync audit", to: "/audit", icon: History },
+      { label: "Infrastructure", to: "/infrastructure", icon: Server },
+    ],
+  },
+  {
     // Ways to reach sources/targets whose database port is closed (ADR 0010, ADR 0020).
     label: "Tunnels",
     collapsible: true,
@@ -97,10 +116,23 @@ const navGroups: NavGroup[] = [
     ],
   },
   {
-    label: "Kafka Cluster",
+    // Chat clients (Claude, ChatGPT, Cursor) through mcp-cdc: status, tool catalog, audit.
+    label: "AI assistants (MCP)",
     collapsible: true,
     items: [
-      { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
+      { label: "Overview", to: "/mcp", icon: Bot },
+      { label: "Tools", to: "/mcp/tools", icon: Wrench },
+      { label: "Activity", to: "/mcp/activity", icon: Activity },
+    ],
+  },
+  {
+    // The transport under every pipeline. Pipelines manage it for you; these pages are for
+    // digging in, so they sit last, apart from the day-to-day pages.
+    label: "Kafka (advanced)",
+    collapsible: true,
+    advanced: true,
+    items: [
+      { label: "Cluster overview", to: "/dashboard", icon: LayoutDashboard },
       { label: "Brokers", to: "/brokers", icon: HardDrive },
       { label: "Topics", to: "/topics", icon: List },
       { label: "Consumers", to: "/consumer-groups", icon: Users },
@@ -110,28 +142,6 @@ const navGroups: NavGroup[] = [
       { label: "ACL", to: "/acl", icon: Shield },
     ],
   },
-  {
-    label: "Operations",
-    collapsible: true,
-    items: [
-      { label: "Infrastructure", to: "/infrastructure", icon: Server },
-      { label: "Monitoring", to: "/monitoring", icon: Gauge },
-      { label: "Logs", to: "/logs", icon: ScrollText },
-      { label: "Sync audit", to: "/audit", icon: History },
-      { label: "Alerts", to: "/alerts", icon: Bell },
-    ],
-  },
-  {
-    // Chat clients (Claude, ChatGPT, Cursor) through mcp-cdc: status, tool catalog, audit.
-    label: "MCP",
-    collapsible: true,
-    items: [
-      { label: "Overview", to: "/mcp", icon: Bot },
-      { label: "Tools", to: "/mcp/tools", icon: Wrench },
-      { label: "Activity", to: "/mcp/activity", icon: Activity },
-    ],
-  },
-
 ]
 /** Pinned under the scrolling menu, above Collapse (same placement as supertokens-webui). */
 const footerNav: Array<NavItem & { to: string }> = [{ label: "API Reference", to: "/api-docs", icon: FileText }]
@@ -169,7 +179,7 @@ const toggleNav = (item: NavItem) => {
   navOpen.value = { ...navOpen.value, [item.label]: !isNavOpen(item) }
   localStorage.setItem(NAV_OPEN_KEY, JSON.stringify(navOpen.value))
 }
-// Menu groups (Copy & Sync, Tunnels, Kafka Cluster, Operations, MCP) fold under their header and are
+// Menu groups (Copy & Sync, Monitor, Tunnels, MCP, Kafka) fold under their header and are
 // closed by default. Only a header click is remembered per browser. The group holding the current
 // page is shown open for that visit but not saved, so the menu does not slowly end up all open.
 // "-v2": earlier builds saved every auto-opened group; the new key starts everyone collapsed once.
@@ -184,6 +194,7 @@ const setGroupOpen = (label: string, open: boolean) => {
 }
 const toggleGroup = (g: NavGroup) => setGroupOpen(g.label, !isGroupOpen(g))
 
+const groupClass = (g: NavGroup, i: number) => (g.advanced ? "mt-4 border-t border-border pt-4" : i ? "mt-4" : "")
 const leafCount = (g: NavGroup) => g.items.reduce((n, i) => n + (i.children ? i.children.length : 1), 0)
 const groupHasActive = (g: NavGroup) => g.items.some((i) => (i.children ?? [i]).some((l) => l.to && isActive(l.to)))
 const openActiveGroup = () => {
@@ -318,7 +329,7 @@ onUnmounted(() => {
       </div>
 
       <nav class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-2 py-4">
-        <div v-for="(group, groupIndex) in visibleNavGroups" :key="group.label" :class="groupIndex ? 'mt-4' : ''">
+        <div v-for="(group, groupIndex) in visibleNavGroups" :key="group.label" :class="groupClass(group, groupIndex)">
           <button
             v-if="group.collapsible"
             v-show="sidebarOpen"
@@ -473,7 +484,7 @@ onUnmounted(() => {
             </button>
           </div>
           <nav class="min-h-0 flex-1 overflow-y-auto px-3 py-4">
-            <div v-for="(group, groupIndex) in visibleNavGroups" :key="group.label" :class="groupIndex ? 'mt-4' : ''">
+            <div v-for="(group, groupIndex) in visibleNavGroups" :key="group.label" :class="groupClass(group, groupIndex)">
               <button
                 v-if="group.collapsible"
                 type="button"

@@ -107,7 +107,7 @@ const confirmLabel = computed(() => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="trigger-preview-title"
-      @click.self="close"
+      v-modal="close" @click.self="close"
       @wheel="onOverlayWheel"
     >
       <section class="flex h-[min(88vh,calc(100dvh-2rem))] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-card p-5 shadow-2xl animate-slide-up">

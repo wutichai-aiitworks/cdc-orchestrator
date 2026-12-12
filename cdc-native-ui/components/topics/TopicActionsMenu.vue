@@ -65,6 +65,7 @@ onUnmounted(() => window.removeEventListener("scroll", closeMenu, true))
             : 'text-muted-foreground hover:bg-accent hover:text-foreground'
       "
       :title="topic.internal ? 'Internal topics cannot be modified' : disabled ? 'Loading…' : 'Topic actions'"
+      :aria-label="topic.internal ? 'Internal topics cannot be modified' : disabled ? 'Loading…' : 'Topic actions'"
       @click="toggleMenu"
     >
       <MoreVertical class="h-4 w-4" :stroke-width="1.75" />

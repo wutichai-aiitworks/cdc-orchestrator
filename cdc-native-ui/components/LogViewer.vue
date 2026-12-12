@@ -532,6 +532,7 @@ useEventListener(window, "keydown", (e: KeyboardEvent) => {
           :class="{ 'log-tool-on': prefs.wrap }"
           :aria-pressed="prefs.wrap"
           title="Wrap long lines (w)"
+          aria-label="Wrap long lines (w)"
           @click="prefs.wrap = !prefs.wrap"
         >
           <WrapText class="h-4 w-4" :stroke-width="1.75" />
@@ -544,10 +545,10 @@ useEventListener(window, "keydown", (e: KeyboardEvent) => {
         >
           {{ prefs.utc ? "UTC" : "Local" }}
         </button>
-        <button type="button" class="log-tool" title="Download visible lines" :disabled="!visible.length" @click="download">
+        <button type="button" class="log-tool" title="Download visible lines" aria-label="Download visible lines" :disabled="!visible.length" @click="download">
           <Download class="h-4 w-4" :stroke-width="1.75" />
         </button>
-        <button type="button" class="log-tool" :title="isFullscreen ? 'Exit full screen (f)' : 'Full screen (f)'" @click="toggleFullscreen()">
+        <button type="button" class="log-tool" :title="isFullscreen ? 'Exit full screen (f)' : 'Full screen (f)'" :aria-label="isFullscreen ? 'Exit full screen (f)' : 'Full screen (f)'" @click="toggleFullscreen()">
           <component :is="isFullscreen ? Minimize2 : Maximize2" class="h-4 w-4" :stroke-width="1.75" />
         </button>
       </div>
@@ -573,7 +574,7 @@ useEventListener(window, "keydown", (e: KeyboardEvent) => {
           {{ visible.length.toLocaleString() }}
         </span>
         <span v-if="pattern === 'invalid'" class="shrink-0 text-[11px] text-red-600 dark:text-red-400">invalid</span>
-        <button v-if="search" type="button" class="text-muted-foreground hover:text-foreground" title="Clear (Esc)" @click="search = ''">
+        <button v-if="search" type="button" class="text-muted-foreground hover:text-foreground" title="Clear (Esc)" aria-label="Clear (Esc)" @click="search = ''">
           <X class="h-3.5 w-3.5" />
         </button>
         <kbd v-else class="log-kbd">/</kbd>
@@ -583,6 +584,7 @@ useEventListener(window, "keydown", (e: KeyboardEvent) => {
           :class="useRegex ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:text-foreground'"
           :aria-pressed="useRegex"
           title="Use regular expression"
+          aria-label="Use regular expression"
           @click="useRegex = !useRegex"
         >
           <Regex class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -615,13 +617,13 @@ useEventListener(window, "keydown", (e: KeyboardEvent) => {
       </div>
 
       <div v-if="errorIds.length" class="flex h-8 items-center rounded-lg border border-red-500/30 bg-red-500/5 text-xs text-red-700 dark:text-red-400">
-        <button type="button" class="flex h-full items-center px-1.5 hover:bg-red-500/10" title="Previous error (N)" @click="gotoError(-1)">
+        <button type="button" class="flex h-full items-center px-1.5 hover:bg-red-500/10" title="Previous error (N)" aria-label="Previous error (N)" @click="gotoError(-1)">
           <ChevronUp class="h-3.5 w-3.5" />
         </button>
         <span class="px-1 tabular-nums">
           {{ errorCursor >= 0 ? `${errorCursor + 1} / ${errorIds.length}` : `${errorIds.length} error${errorIds.length === 1 ? "" : "s"}` }}
         </span>
-        <button type="button" class="flex h-full items-center px-1.5 hover:bg-red-500/10" title="Next error (n)" @click="gotoError(1)">
+        <button type="button" class="flex h-full items-center px-1.5 hover:bg-red-500/10" title="Next error (n)" aria-label="Next error (n)" @click="gotoError(1)">
           <ChevronDown class="h-3.5 w-3.5" />
         </button>
       </div>

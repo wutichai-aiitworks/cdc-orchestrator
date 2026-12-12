@@ -601,15 +601,7 @@ const displayedJson = computed(() => {
   }
 })
 
-const handleDialogKeydown = (event: KeyboardEvent) => {
-  if (event.key !== "Escape") return
-  traceView.value = null
-  showDeleteConfirm.value = false
-  showCreate.value = false
-}
-
 onMounted(async () => {
-  window.addEventListener("keydown", handleDialogKeydown)
   selectedName.value = String(route.query.name || "")
   listSearch.value = String(route.query.search || "")
   stateFilter.value = String(route.query.state || "all")
@@ -622,10 +614,6 @@ onMounted(async () => {
   await Promise.all([loadConnectors(), loadTemplates()])
   await loadTimeline()
   initialized.value = true
-})
-
-onUnmounted(() => {
-  window.removeEventListener("keydown", handleDialogKeydown)
 })
 </script>
 
@@ -1227,7 +1215,7 @@ onUnmounted(() => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="task-trace-title"
-      @click.self="traceView = null"
+      v-modal="() => (traceView = null)" @click.self="traceView = null"
     >
       <section class="auth-card flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden bg-card p-5 animate-slide-up">
         <div class="mb-3 flex items-center justify-between gap-3">
@@ -1248,7 +1236,7 @@ onUnmounted(() => {
       role="alertdialog"
       aria-modal="true"
       aria-labelledby="delete-connector-title"
-      @click.self="showDeleteConfirm = false"
+      v-modal="() => (showDeleteConfirm = false)" @click.self="showDeleteConfirm = false"
     >
       <section class="auth-card w-full max-w-md bg-card p-5 animate-slide-up">
         <h2 id="delete-connector-title" class="section-title mb-2 text-destructive">Confirm Delete</h2>

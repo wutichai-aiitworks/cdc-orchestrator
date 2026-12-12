@@ -135,7 +135,7 @@ const tableTone = (state: string) =>
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay" @click.self="close">
+  <div v-if="open" class="modal-overlay" v-modal="close" @click.self="close">
     <div class="w-full max-w-lg rounded-xl border border-border bg-card p-5 shadow-2xl">
       <h3 class="flex items-center gap-2 text-base font-semibold text-foreground">
         <Database class="h-4 w-4" :stroke-width="1.75" />

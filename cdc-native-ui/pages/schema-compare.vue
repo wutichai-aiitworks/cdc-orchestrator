@@ -584,6 +584,7 @@ type CompareProfile = {
   created_at: string; updated_at: string
 }
 
+const toast = useToast()
 const savedProfiles = ref<CompareProfile[]>([])
 const activeProfileId = ref<string | null>(null)
 const profilesLoading = ref(false)
@@ -682,14 +683,26 @@ const saveProfile = async () => {
   }
 }
 
-const deleteProfile = async (id: string) => {
-  if (!confirm("Delete this compare profile?")) return
+// Delete asks first in the app's own dialog (not the browser's confirm()).
+const profileToDelete = ref<{ id: string; name: string } | null>(null)
+const deletingProfile = ref(false)
+const deleteProfile = (id: string) => {
+  const p = savedProfiles.value.find((x) => x.id === id)
+  profileToDelete.value = { id, name: p?.name ?? "this compare profile" }
+}
+const confirmDeleteProfile = async () => {
+  const target = profileToDelete.value
+  if (!target) return
+  deletingProfile.value = true
   try {
-    await $fetch(`/api/cdc/compare/profiles/${id}`, { method: "DELETE" })
-    savedProfiles.value = savedProfiles.value.filter((p) => p.id !== id)
-    if (activeProfileId.value === id) activeProfileId.value = null
+    await $fetch(`/api/cdc/compare/profiles/${target.id}`, { method: "DELETE" })
+    savedProfiles.value = savedProfiles.value.filter((p) => p.id !== target.id)
+    if (activeProfileId.value === target.id) activeProfileId.value = null
+    profileToDelete.value = null
   } catch (e: any) {
-    alert(formatApiError(e, "Failed to delete profile"))
+    toast.error(formatApiError(e, "Failed to delete profile"))
+  } finally {
+    deletingProfile.value = false
   }
 }
 
@@ -1360,8 +1373,9 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
             <!-- Delete -->
             <button
               type="button"
-              class="shrink-0 rounded-lg p-1.5 text-surface-600 opacity-0 transition-all group-hover:opacity-100 hover:bg-red-500/10 hover:text-red-400"
+              class="shrink-0 rounded-lg p-1.5 text-surface-600 opacity-0 transition-all group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-red-500/10 hover:text-red-400"
               title="Delete profile"
+              :aria-label="`Delete profile ${p.name}`"
               @click="deleteProfile(p.id)"
             >
               <Trash2 class="h-4 w-4" :stroke-width="1.75" />
@@ -1472,7 +1486,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
 
       <!-- ── Save dialog ── -->
       <Teleport to="body">
-        <div v-if="showSaveDialog" class="modal-overlay z-50" @click.self="showSaveDialog = false">
+        <div v-if="showSaveDialog" class="modal-overlay z-50" v-modal="() => (showSaveDialog = false)" @click.self="showSaveDialog = false">
           <AppCard class="w-full max-w-sm animate-slide-up space-y-4 !p-5">
             <div class="flex items-center justify-between">
               <div>
@@ -1480,7 +1494,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                 <p v-if="activeProfileId" class="text-xs text-surface-400 mt-0.5">Overwrite the current profile settings.</p>
                 <p v-else class="text-xs text-surface-400 mt-0.5">Save the current connection settings as a reusable profile.</p>
               </div>
-              <button type="button" class="text-surface-400 hover:text-foreground" @click="showSaveDialog = false">
+              <button type="button" class="text-surface-400 hover:text-foreground" aria-label="Close" @click="showSaveDialog = false">
                 <X class="h-4 w-4" :stroke-width="1.75" />
               </button>
             </div>
@@ -2095,6 +2109,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
             type="button"
             class="flex h-7 w-7 items-center justify-center rounded-lg text-surface-500 hover:bg-surface-800 hover:text-surface-300 transition-colors"
             title="Clear selection"
+            aria-label="Clear selection"
             @click="clearCreateSelection"
           >
             <X class="h-4 w-4" :stroke-width="1.75" />
@@ -2242,6 +2257,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-brand-500/10 hover:text-brand-400"
                     title="View table data"
+                    aria-label="View table data"
                     @click="openViewDialog(row)"
                   >
                     <Eye class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2250,6 +2266,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-brand-500/10 hover:text-brand-400"
                     title="Copy data from source to target"
+                    aria-label="Copy data from source to target"
                     @click="openCopyDialog(row.schema, row.name)"
                   >
                     <Copy class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2258,6 +2275,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-red-500/10 hover:text-red-400"
                     title="Drop table from target"
+                    aria-label="Drop table from target"
                     @click="openDropTableDialog(row.schema, row.name)"
                   >
                     <Trash2 class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2278,6 +2296,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-brand-500/10 hover:text-brand-400"
                     title="View source table data"
+                    aria-label="View source table data"
                     @click="openViewDialog(row)"
                   >
                     <Eye class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2286,6 +2305,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-brand-500/10 hover:text-brand-400"
                     title="Copy data — create target table first"
+                    aria-label="Copy data — create target table first"
                     @click="openCopyDialog(row.schema, row.name)"
                   >
                     <Copy class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2306,6 +2326,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                     type="button"
                     class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-500 transition-colors hover:bg-brand-500/10 hover:text-brand-400"
                     title="View target table data"
+                    aria-label="View target table data"
                     @click="openViewDialog(row)"
                   >
                     <Eye class="h-3.5 w-3.5" :stroke-width="1.75" />
@@ -2423,7 +2444,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
       />
       <!-- ── DDL Dialog (Create Schema / Create Table / Drop Table on Target) ── -->
       <Teleport to="body">
-        <div v-if="ddlDialogMode" class="modal-overlay z-50" @click.self="closeDdlDialog">
+        <div v-if="ddlDialogMode" class="modal-overlay z-50" v-modal="closeDdlDialog" @click.self="closeDdlDialog">
           <AppCard class="w-full max-w-lg animate-slide-up space-y-4 !p-5">
             <!-- Header -->
             <div class="flex items-center justify-between">
@@ -2450,7 +2471,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                   </p>
                 </div>
               </div>
-              <button type="button" class="text-surface-400 hover:text-foreground" @click="closeDdlDialog">
+              <button type="button" class="text-surface-400 hover:text-foreground" aria-label="Close" @click="closeDdlDialog">
                 <X class="h-4 w-4" :stroke-width="1.75" />
               </button>
             </div>
@@ -2606,7 +2627,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
       </Teleport>
       <!-- ── Copy Data Dialog ── -->
       <Teleport to="body">
-        <div v-if="copyDialogOpen" class="modal-overlay z-50" @click.self="closeCopyDialog">
+        <div v-if="copyDialogOpen" class="modal-overlay z-50" v-modal="closeCopyDialog" @click.self="closeCopyDialog">
           <AppCard class="w-full max-w-lg animate-slide-up space-y-4 !p-5">
 
             <!-- Header -->
@@ -2622,7 +2643,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                   </p>
                 </div>
               </div>
-              <button type="button" class="text-surface-400 hover:text-foreground" @click="closeCopyDialog">
+              <button type="button" class="text-surface-400 hover:text-foreground" aria-label="Close" @click="closeCopyDialog">
                 <X class="h-4 w-4" :stroke-width="1.75" />
               </button>
             </div>
@@ -2773,7 +2794,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
 
       <!-- ── View Table Data Dialog ── -->
       <Teleport to="body">
-        <div v-if="viewDialogOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60" @click.self="closeViewDialog">
+        <div v-if="viewDialogOpen" v-modal="closeViewDialog" class="modal-overlay" @click.self="closeViewDialog">
           <div class="flex h-[90vh] w-[95vw] max-w-7xl flex-col rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl ring-1 ring-black/10 animate-slide-up">
 
             <!-- Header -->
@@ -2789,7 +2810,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                   <p class="text-xs text-surface-400">Live table data</p>
                 </div>
               </div>
-              <button type="button" class="text-surface-400 hover:text-foreground" @click="closeViewDialog">
+              <button type="button" class="text-surface-400 hover:text-foreground" aria-label="Close" @click="closeViewDialog">
                 <X class="h-4 w-4" :stroke-width="1.75" />
               </button>
             </div>
@@ -2924,7 +2945,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                   type="button"
                   class="flex h-7 w-7 items-center justify-center rounded-lg text-surface-400 transition-colors disabled:opacity-30 hover:bg-surface-800 hover:text-surface-200"
                   :disabled="viewPage === 0 || viewLoading"
-                  @click="viewPrevPage"
+                  aria-label="Previous page" @click="viewPrevPage"
                 >
                   <ChevronLeft class="h-4 w-4" :stroke-width="1.75" />
                 </button>
@@ -2935,7 +2956,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                   type="button"
                   class="flex h-7 w-7 items-center justify-center rounded-lg text-surface-400 transition-colors disabled:opacity-30 hover:bg-surface-800 hover:text-surface-200"
                   :disabled="!viewHasMore || viewLoading"
-                  @click="viewNextPage"
+                  aria-label="Next page" @click="viewNextPage"
                 >
                   <ChevronRight class="h-4 w-4" :stroke-width="1.75" />
                 </button>
@@ -2955,8 +2976,8 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
 
       <!-- ── Batch Create Dialog ── -->
       <Teleport v-if="batchCreateOpen" to="body">
-        <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60">
-          <div class="flex w-full max-w-lg flex-col gap-0 rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl ring-1 ring-black/10 overflow-hidden">
+        <div v-modal="() => !batchCreateRunning && closeBatchCreate()" class="modal-overlay">
+          <div class="flex w-full max-w-lg flex-col gap-0 rounded-2xl border border-surface-700 bg-surface-900 shadow-2xl ring-1 ring-black/10 overflow-hidden" aria-label="Create tables on target">
 
             <!-- Header -->
             <div class="flex items-center justify-between border-b border-surface-700/60 px-5 py-4">
@@ -2977,7 +2998,7 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
                 type="button"
                 :disabled="batchCreateRunning"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-surface-400 transition-colors hover:bg-surface-800 hover:text-surface-200 disabled:opacity-40"
-                @click="closeBatchCreate"
+                aria-label="Close" @click="closeBatchCreate"
               >
                 <X class="h-4 w-4" :stroke-width="1.75" />
               </button>
@@ -3045,5 +3066,17 @@ const isNullCell = (val: any): boolean => val === null || val === undefined
     </template>
     <!-- end workspace mode -->
 
+    <AppConfirmDialog
+      :open="!!profileToDelete"
+      title="Delete compare profile?"
+      confirm-label="Delete"
+      danger
+      :loading="deletingProfile"
+      @update:open="(v) => { if (!v) profileToDelete = null }"
+      @confirm="confirmDeleteProfile"
+    >
+      <span class="font-medium text-foreground">{{ profileToDelete?.name }}</span> is removed for everyone.
+      The databases are not touched.
+    </AppConfirmDialog>
   </div>
 </template>

@@ -478,7 +478,7 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
   />
 
   <Teleport to="body">
-    <div v-if="showRuleForm" class="modal-overlay" @click.self="showRuleForm = false">
+    <div v-if="showRuleForm" class="modal-overlay" v-modal="() => (showRuleForm = false)" @click.self="showRuleForm = false">
       <section class="auth-card w-full max-w-xl bg-card p-5" role="dialog" aria-modal="true">
         <div class="mb-4 flex items-center gap-1.5">
           <h2 class="section-title mb-0">{{ ruleExists ? "Edit Rule" : "New Rule" }}</h2>

@@ -96,10 +96,27 @@ export const describeApiError = (error: any, fallback: string): FriendlyError =>
   return { kind: "other", title: message, hint: "", detail }
 }
 
+/** Separates the plain-words part of a formatted error from its technical detail. */
+export const DETAIL_SEPARATOR = " — Technical detail: "
+
 /** One-line version for toasts: plain words first, technical detail last. */
 export const formatApiError = (error: any, fallback: string) => {
   const f = describeApiError(error, fallback)
   if (f.kind === "other") return f.detail
-  const detail = f.detail && f.detail !== fallback ? ` — Technical detail: ${f.detail}` : ""
+  const detail = f.detail && f.detail !== fallback ? `${DETAIL_SEPARATOR}${f.detail}` : ""
   return `${f.title}. ${f.hint}${detail}`
+}
+
+/**
+ * Splits a `formatApiError` string back into what to read and what to fold away, so an error
+ * banner can show the plain words and keep the raw text one click away. Any other string is
+ * returned whole as `summary`.
+ */
+export const splitErrorMessage = (message: string): { summary: string; detail: string } => {
+  const i = message.indexOf(DETAIL_SEPARATOR)
+  if (i < 0) return { summary: message.trim(), detail: "" }
+  return {
+    summary: message.slice(0, i).trim(),
+    detail: message.slice(i + DETAIL_SEPARATOR.length).trim(),
+  }
 }

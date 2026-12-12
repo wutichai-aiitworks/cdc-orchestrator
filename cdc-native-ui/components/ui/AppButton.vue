@@ -43,12 +43,20 @@ const klass = computed(() => {
     :to="to || '/'"
     :class="klass"
     :title="title"
+    :aria-label="size === 'icon' ? title : undefined"
     :aria-disabled="disabled"
     :tabindex="disabled ? -1 : undefined"
   >
     <slot />
   </NuxtLink>
-  <button v-else type="button" :disabled="disabled" :class="klass" :title="title">
+  <button
+    v-else
+    type="button"
+    :disabled="disabled"
+    :class="klass"
+    :title="title"
+    :aria-label="size === 'icon' ? title : undefined"
+  >
     <slot />
   </button>
 </template>

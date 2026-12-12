@@ -303,7 +303,7 @@ const SSL = ["", "disable", "prefer", "require", "verify-ca", "verify-full"]
       <div class="stat-card">
         <AppSectionTitle title="Which tables should AI be able to search?" />
         <p class="mt-1 text-sm text-muted-foreground">The sync reads the change topics your pipelines already produce — no extra load on the source database.</p>
-        <p v-if="sourcesError" class="alert-error mt-3 text-sm">{{ sourcesError }}</p>
+        <AppStateBlock v-if="sourcesError" class="mt-3" kind="error" :message="sourcesError" />
         <div v-else-if="!sources" class="mt-4 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="h-4 w-4 animate-spin" :stroke-width="1.75" />Reading topics…</div>
         <div v-else class="mt-4 grid gap-4 lg:grid-cols-[280px_1fr]">
           <div class="space-y-1">
@@ -339,7 +339,7 @@ const SSL = ["", "disable", "prefer", "require", "verify-ca", "verify-full"]
                 <input v-model="topicFilter" class="auth-input pl-8" placeholder="Filter tables" />
               </div>
               <button type="button" class="btn-secondary w-auto" :disabled="!topicsShown.length" @click="toggleAllShown">{{ allShownSelected ? "Clear" : "Select all" }}</button>
-              <button type="button" class="icon-button" title="Reload topics" @click="loadSources"><RefreshCw class="h-4 w-4" :stroke-width="1.75" /></button>
+              <button type="button" class="icon-button" title="Reload topics" aria-label="Reload topics" @click="loadSources"><RefreshCw class="h-4 w-4" :stroke-width="1.75" /></button>
             </div>
             <div class="max-h-[22rem] overflow-y-auto rounded-lg border border-border">
               <label
@@ -422,7 +422,7 @@ const SSL = ["", "disable", "prefer", "require", "verify-ca", "verify-full"]
             <AppFormLabel label="Model" />
             <div class="flex gap-2">
               <input v-model="draft.embedding.model" list="vs-models" class="auth-input font-mono" :placeholder="provider.defaultModel" />
-              <button type="button" class="icon-button h-9 w-9 shrink-0" title="Load models from the server" :disabled="modelsLoading" @click="loadModels">
+              <button type="button" class="icon-button h-9 w-9 shrink-0" title="Load models from the server" aria-label="Load models from the server" :disabled="modelsLoading" @click="loadModels">
                 <component :is="modelsLoading ? Loader2 : RefreshCw" class="h-4 w-4" :class="modelsLoading && 'animate-spin'" :stroke-width="1.75" />
               </button>
             </div>
@@ -562,12 +562,12 @@ const SSL = ["", "disable", "prefer", "require", "verify-ca", "verify-full"]
             <p class="text-sm font-semibold text-foreground">Live preview</p>
             <span v-if="avgChars" class="text-xs text-muted-foreground">~{{ avgChars }} characters per document</span>
           </div>
-          <button type="button" class="icon-button" title="Read the newest records again" :disabled="previewLoading" @click="runPreview">
+          <button type="button" class="icon-button" title="Read the newest records again" aria-label="Read the newest records again" :disabled="previewLoading" @click="runPreview">
             <component :is="previewLoading ? Loader2 : RefreshCw" class="h-4 w-4" :class="previewLoading && 'animate-spin'" :stroke-width="1.75" />
           </button>
         </div>
         <p class="mt-1 text-xs text-muted-foreground">The newest records of <span class="font-mono">{{ activeTable }}</span>, exactly as they will be embedded. Nothing is written.</p>
-        <p v-if="previewError" class="alert-error mt-3 text-sm">{{ previewError }}</p>
+        <AppStateBlock v-if="previewError" class="mt-3" kind="error" :message="previewError" />
         <p v-else-if="activePreview?.error" class="alert-info mt-3 text-sm">{{ activePreview.error }}</p>
         <div v-else-if="!activePreview" class="mt-6 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 class="h-4 w-4 animate-spin" :stroke-width="1.75" />Reading records…</div>
         <div v-else class="mt-3 space-y-3">

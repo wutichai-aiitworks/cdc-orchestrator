@@ -545,7 +545,7 @@ const typeBadge = (dt: string) => {
             <RotateCcw class="h-3.5 w-3.5" :stroke-width="1.75" />
             Remove fn
           </button>
-          <button type="button" class="btn-secondary !h-8 !min-h-8 !w-8 !px-0" @click="removeLink(selectedLink.id)">
+          <button type="button" class="btn-secondary !h-8 !min-h-8 !w-8 !px-0" aria-label="Remove this mapping" @click="removeLink(selectedLink.id)">
             <X class="h-4 w-4 text-red-400" :stroke-width="1.75" />
           </button>
         </div>
@@ -559,7 +559,7 @@ const typeBadge = (dt: string) => {
           class="flex items-center gap-1.5 rounded-lg border border-border bg-muted/40 px-2 py-1 text-xs"
         >
           {{ src }}
-          <button type="button" class="text-muted-foreground hover:text-red-400" @click="removeSrcFromLink(selectedLink.id, src)">
+          <button type="button" class="text-muted-foreground hover:text-red-400" :aria-label="`Remove ${src} from this mapping`" @click="removeSrcFromLink(selectedLink.id, src)">
             <X class="h-3 w-3" :stroke-width="2" />
           </button>
         </div>
@@ -650,7 +650,7 @@ const typeBadge = (dt: string) => {
           <button
             type="button"
             class="text-muted-foreground hover:text-red-400"
-            @click="removeLink(link.id)"
+            aria-label="Remove mapping" @click="removeLink(link.id)"
           >
             <X class="h-3.5 w-3.5" :stroke-width="2" />
           </button>
