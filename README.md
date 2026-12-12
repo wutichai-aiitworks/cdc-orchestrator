@@ -221,6 +221,14 @@ docker/dev/deploy.sh down     # stop; add -v to wipe volumes
 
 Use this only when iterating on Rust/Nuxt without rebuilding images. Do not run cargo `start.sh` while Compose native UI is on **4320**. Connect stays on **28083**.
 
+`.env_local` files are per developer and gitignored. Create them from the examples and fill in the blank secrets:
+
+```bash
+cp .env.example .env_local                              # root (cargo orchestrator)
+cp mcp/.env.example mcp/.env_local                      # mcp/ (same MCP_BEARER_TOKEN as the root)
+cp cdc-native-ui/.env.example cdc-native-ui/.env_local  # native UI
+```
+
 ```bash
 ./start.sh --build .env_local
 cd cdc-native-ui && ./start.sh --build .env_local
