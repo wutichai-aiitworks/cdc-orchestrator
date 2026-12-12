@@ -10,6 +10,7 @@ Last updated: 2026-11-01
 | `npm run test:api` | Strict Playwright API suites — read-only or self-cleaning fixtures | Yes |
 | `npm run test:api:e2e` | Same, plus pipelines that start connectors and write to the demo target | Yes + demo DBs |
 | `npm run test:all` | `check` then `test:api` | Yes |
+| `npm run ui:walk:compare [-- <ref>]` | UI (not API): builds the native UI at a ref and from the working tree, walks `/pipelines` on both and compares — [ui-regression-walk.md](ui-regression-walk.md) | Yes (writes one draft, deletes it) |
 
 Environment knobs (see `tests/api/helpers.ts`):
 
