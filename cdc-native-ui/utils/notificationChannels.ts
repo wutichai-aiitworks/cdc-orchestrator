@@ -185,15 +185,16 @@ export const SMTP_DEFAULT_PORT = { starttls: 587, tls: 465, none: 25 } as const
 
 // ── Rule conditions ─────────────────────────────────────────────────────────
 
+/** Extra inputs a condition takes; stored as the rule's `conditionValue`. */
+export type ConditionParams = "minutes" | "latency" | "slot_size" | "hold"
+
 export type ConditionMeta = {
   value: string
   label: string
   /** What the glob filter is matched against. */
-  subject: "connector" | "topic" | "pipeline"
+  subject: "connector" | "topic" | "pipeline" | "tunnel"
   hint: string
-  needsMinutes?: boolean
-  /** latency_above: seconds threshold + sustained minutes. */
-  needsThreshold?: boolean
+  params?: ConditionParams
 }
 
 export const CONDITIONS: ConditionMeta[] = [
@@ -203,7 +204,7 @@ export const CONDITIONS: ConditionMeta[] = [
     label: "Connector failed for …",
     subject: "connector",
     hint: "Still FAILED after the given minutes. Fires once per failure — a reminder when nobody fixed it.",
-    needsMinutes: true,
+    params: "minutes",
   },
   { value: "connector_recovered", label: "Connector recovered", subject: "connector", hint: "Back to RUNNING from FAILED, PAUSED or UNASSIGNED." },
   { value: "connector_paused", label: "Connector paused", subject: "connector", hint: "A connector enters PAUSED." },
@@ -221,7 +222,27 @@ export const CONDITIONS: ConditionMeta[] = [
     label: "Pipeline latency above …",
     subject: "pipeline",
     hint: "End-to-end latency stays above the threshold for the given minutes. Sends a recovery message when it drops back.",
-    needsThreshold: true,
+    params: "latency",
+  },
+  {
+    value: "slot_lag_above",
+    label: "Replication slot WAL above …",
+    subject: "pipeline",
+    hint: "A PostgreSQL pipeline's replication slot keeps more WAL on the source than the size — also while the pipeline is stopped or failed. Left alone it fills the source disk. Checked every minute; sends a recovery when it drops back.",
+    params: "slot_size",
+  },
+  {
+    value: "slot_wal_at_risk",
+    label: "Replication slot at risk or lost",
+    subject: "pipeline",
+    hint: "The slot passed max_slot_wal_keep_size: warning at wal_status unreserved, critical at lost (the pipeline then needs a new initial copy).",
+  },
+  {
+    value: "tunnel_down",
+    label: "Tunnel down for …",
+    subject: "tunnel",
+    hint: "An SSH or WireGuard tunnel stays disconnected for the given minutes; everything behind it is cut off. Filter by tunnel name. Sends a recovery when it reconnects.",
+    params: "hold",
   },
 ]
 
@@ -233,8 +254,64 @@ export const conditionMeta = (value: string): ConditionMeta =>
     hint: "",
   }
 
+/** Rule form inputs for every kind of `conditionValue`. */
+export type ConditionInputs = { minutes: number; seconds: number; forMinutes: number; gb: number }
+
+/** Default "for at least" minutes per kind (matches the orchestrator's defaults). */
+const HOLD_DEFAULT: Record<ConditionParams, number> = { minutes: 0, latency: 5, slot_size: 0, hold: 3 }
+
+const num = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && v !== null && v !== "" ? Number(v) : fallback)
+
+export const conditionInputs = (condition: string, value?: Record<string, any> | null): ConditionInputs => {
+  const params = conditionMeta(condition).params
+  return {
+    minutes: num(value?.minutes, 10),
+    seconds: num(value?.seconds, 60),
+    gb: num(value?.gb, 5),
+    forMinutes: num(value?.forMinutes, params ? HOLD_DEFAULT[params] : 0),
+  }
+}
+
+/** `conditionValue` to save for the chosen condition (null when it takes none). */
+export const conditionValuePayload = (condition: string, i: ConditionInputs): Record<string, number> | null => {
+  const hold = Math.max(0, Math.round(num(i.forMinutes, 0)))
+  switch (conditionMeta(condition).params) {
+    case "minutes":
+      return { minutes: Math.max(1, Math.round(num(i.minutes, 10)) || 10) }
+    case "latency":
+      return { seconds: Math.max(1, num(i.seconds, 60) || 60), forMinutes: hold }
+    case "slot_size": {
+      const gb = num(i.gb, 5)
+      return { gb: gb > 0 ? gb : 5, forMinutes: hold }
+    }
+    case "hold":
+      return { forMinutes: hold }
+    default:
+      return null
+  }
+}
+
+/** Short text next to the condition in the rules table. */
+export const describeConditionValue = (condition: string, value?: Record<string, any> | null): string => {
+  const i = conditionInputs(condition, value)
+  const forText = i.forMinutes > 0 ? ` for ${i.forMinutes} min` : ""
+  switch (conditionMeta(condition).params) {
+    case "minutes":
+      return `${i.minutes} min`
+    case "latency":
+      return `${i.seconds} s${forText}`
+    case "slot_size":
+      return `${i.gb} GB${forText}`
+    case "hold":
+      return i.forMinutes > 0 ? `${i.forMinutes} min` : "at once"
+    default:
+      return ""
+  }
+}
+
 export const FILTER_PLACEHOLDER: Record<ConditionMeta["subject"], string> = {
   connector: "* or orders-*",
   topic: "* or dlq.orders-*",
   pipeline: "* or prod-*",
+  tunnel: "* or site-*",
 }

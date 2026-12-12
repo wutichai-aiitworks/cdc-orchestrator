@@ -113,6 +113,8 @@ pub struct AppState {
     pub connector_snapshots: Arc<RwLock<HashMap<String, ConnectorSnapshot>>>,
     pub dlq_high_watermarks: Arc<RwLock<HashMap<String, i64>>>,
     pub watcher_errors: Arc<RwLock<u64>>,
+    /// Last successful Connect poll of the watcher (`/ready`, ADR 0024).
+    pub watcher_last_ok: Arc<RwLock<Option<std::time::Instant>>>,
     pub processing_pipelines: ProcessingPipelineStore,
     pub audit_redis: Option<ConnectionManager>,
     pub poll_audit_clock: PollAuditClock,
@@ -252,6 +254,7 @@ async fn main() {
         connector_snapshots: Arc::new(RwLock::new(HashMap::new())),
         dlq_high_watermarks: Arc::new(RwLock::new(HashMap::new())),
         watcher_errors: Arc::new(RwLock::new(0)),
+        watcher_last_ok: Arc::new(RwLock::new(None)),
         processing_pipelines: ProcessingPipelineStore::new(rqlite),
         audit_redis,
         poll_audit_clock: Arc::new(RwLock::new(HashMap::new())),
@@ -1159,6 +1162,7 @@ async fn main() {
 
     let app = Router::new()
         .route("/health", get(handlers::health))
+        .route("/ready", get(handlers::ready))
         .merge(protected)
         .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(
@@ -1189,6 +1193,8 @@ async fn main() {
     let _refresher = watcher::spawn_refresh_scheduler(Arc::new(state.clone()));
     let _poll_audit = watcher::spawn_poll_audit(Arc::new(state.clone()));
     let _redis_supervisor = watcher::spawn_redis_supervisor(Arc::new(state.clone()));
+    let _slot_watch = watcher::spawn_slot_watch(Arc::new(state.clone()));
+    let _tunnel_watch = watcher::spawn_tunnel_watch(Arc::new(state.clone()));
     let _tool_runs = tool_events::spawn_run_watcher(Arc::new(state.clone()));
     let _wireguard = wireguard::spawn_reconcile(Arc::new(state.clone()));
     let _ssh_tunnels = ssh_tunnel::spawn_reconcile(Arc::new(state.clone()));

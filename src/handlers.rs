@@ -3,7 +3,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use chrono::Utc;
 use reqwest::Method;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -38,6 +38,137 @@ use crate::models::{
 };
 use crate::reconcile::{self, connect_request};
 use crate::AppState;
+
+/// One dependency in `/ready`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadyCheck {
+    pub name: &'static str,
+    pub ok: bool,
+    /// Short, non-sensitive reason (the endpoint is unauthenticated; details go to the log).
+    pub detail: String,
+}
+
+/// Status code and body for `/ready`: 200 only when every check passes.
+pub fn readiness_body(checks: &[ReadyCheck]) -> (StatusCode, Value) {
+    let ready = checks.iter().all(|c| c.ok);
+    let map: serde_json::Map<String, Value> = checks
+        .iter()
+        .map(|c| {
+            (
+                c.name.to_string(),
+                json!({"status": if c.ok { "ok" } else { "fail" }, "detail": c.detail}),
+            )
+        })
+        .collect();
+    (
+        if ready {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        },
+        json!({
+            "service": "hyper-cdc-orchestrator",
+            "status": if ready { "ready" } else { "not_ready" },
+            "checks": map,
+            "timestamp": Utc::now(),
+        }),
+    )
+}
+
+/// The watcher counts as alive when it polled Connect successfully within three poll intervals
+/// (at least 90 s, so one slow poll is not an outage).
+pub fn watcher_check(
+    last_ok: Option<std::time::Instant>,
+    poll: Duration,
+    now: std::time::Instant,
+) -> ReadyCheck {
+    let window = (poll * 3).max(Duration::from_secs(90));
+    match last_ok {
+        None => ReadyCheck {
+            name: "watcher",
+            ok: false,
+            detail: "no successful poll yet".into(),
+        },
+        Some(t) => {
+            let age = now.saturating_duration_since(t);
+            ReadyCheck {
+                name: "watcher",
+                ok: age <= window,
+                detail: format!(
+                    "last poll {}s ago (limit {}s)",
+                    age.as_secs(),
+                    window.as_secs()
+                ),
+            }
+        }
+    }
+}
+
+const READY_TIMEOUT: Duration = Duration::from_secs(3);
+
+async fn persistence_check(state: &AppState) -> ReadyCheck {
+    let Some(rq) = state.rqlite.as_ref() else {
+        return ReadyCheck {
+            name: "persistence",
+            ok: true,
+            detail: "memory only (ORCH_RQLITE_URL unset)".into(),
+        };
+    };
+    let res = tokio::time::timeout(READY_TIMEOUT, rq.ping()).await;
+    let ok = matches!(res, Ok(Ok(())));
+    if !ok {
+        let why = match res {
+            Ok(Err(e)) => e.to_string(),
+            _ => "timeout".into(),
+        };
+        tracing::warn!(target: "cdc_ready", error = %why, "rqlite check failed");
+    }
+    ReadyCheck {
+        name: "persistence",
+        ok,
+        detail: if ok {
+            "rqlite answers"
+        } else {
+            "rqlite not answering"
+        }
+        .into(),
+    }
+}
+
+async fn connect_check(state: &AppState) -> ReadyCheck {
+    let url = format!("{}/", state.config.connect_base_url.trim_end_matches('/'));
+    let res = state.http.get(&url).timeout(READY_TIMEOUT).send().await;
+    let (ok, detail) = match res {
+        Ok(r) if r.status().is_success() => (true, "Kafka Connect answers".to_string()),
+        Ok(r) => (
+            false,
+            format!("Kafka Connect returned {}", r.status().as_u16()),
+        ),
+        Err(e) => {
+            tracing::warn!(target: "cdc_ready", error = %e, "Kafka Connect check failed");
+            (false, "Kafka Connect unreachable".to_string())
+        }
+    };
+    ReadyCheck {
+        name: "kafka_connect",
+        ok,
+        detail,
+    }
+}
+
+/// `GET /ready`: can this instance do its job (store config, drive Connect, raise alerts)?
+/// `/health` stays a pure liveness check, so a Connect outage does not restart the orchestrator.
+pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let (persistence, connect) = tokio::join!(persistence_check(&state), connect_check(&state));
+    let last_ok = *state.watcher_last_ok.read().await;
+    let watcher = watcher_check(
+        last_ok,
+        state.config.poll_interval,
+        std::time::Instant::now(),
+    );
+    let (code, body) = readiness_body(&[persistence, connect, watcher]);
+    (code, Json(body))
+}
 
 pub async fn health(State(state): State<AppState>) -> Json<HealthResponse> {
     Json(HealthResponse {
@@ -4429,4 +4560,76 @@ pub async fn preview_compare_table(
     .map_err(|_| AppError::BadRequest("preview timed out after 30 seconds".into()))??;
 
     Ok(Json(resp))
+}
+
+#[cfg(test)]
+mod ready_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn check(name: &'static str, ok: bool) -> ReadyCheck {
+        ReadyCheck {
+            name,
+            ok,
+            detail: String::new(),
+        }
+    }
+
+    #[test]
+    fn ready_only_when_every_check_passes() {
+        let (code, body) =
+            readiness_body(&[check("persistence", true), check("kafka_connect", true)]);
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["status"], "ready");
+        let (code, body) =
+            readiness_body(&[check("persistence", true), check("kafka_connect", false)]);
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["status"], "not_ready");
+        assert_eq!(body["checks"]["kafka_connect"]["status"], "fail");
+        assert_eq!(body["checks"]["persistence"]["status"], "ok");
+    }
+
+    #[test]
+    fn watcher_must_have_polled_recently() {
+        let now = Instant::now();
+        let poll = Duration::from_secs(30);
+        assert!(
+            !watcher_check(None, poll, now).ok,
+            "never polled is not ready"
+        );
+        assert!(watcher_check(Some(now - Duration::from_secs(60)), poll, now).ok);
+        // Window is 3 × poll but never under 90 s.
+        assert!(
+            watcher_check(
+                Some(now - Duration::from_secs(89)),
+                Duration::from_secs(1),
+                now
+            )
+            .ok
+        );
+        assert!(
+            !watcher_check(
+                Some(now - Duration::from_secs(91)),
+                Duration::from_secs(1),
+                now
+            )
+            .ok
+        );
+        assert!(
+            watcher_check(
+                Some(now - Duration::from_secs(170)),
+                Duration::from_secs(60),
+                now
+            )
+            .ok
+        );
+        assert!(
+            !watcher_check(
+                Some(now - Duration::from_secs(181)),
+                Duration::from_secs(60),
+                now
+            )
+            .ok
+        );
+    }
 }

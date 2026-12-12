@@ -17,6 +17,12 @@ pub const CONDITIONS: &[&str] = &[
     "latency_above",
     // Real-time Redis sync (RedisShake) stopped / recovered / auto-restarted (redis_supervisor).
     "redis_sync_down",
+    // PostgreSQL replication slot of a log-based pipeline (slot_watch, ADR 0024): WAL kept on the
+    // source above a size, and wal_status unreserved/lost. Filter = pipeline name.
+    "slot_lag_above",
+    "slot_wal_at_risk",
+    // SSH / WireGuard tunnel not connected (tunnel_watch, ADR 0024). Filter = tunnel name.
+    "tunnel_down",
 ];
 
 pub fn normalize_condition(c: &str) -> &str {
@@ -104,6 +110,29 @@ pub fn failed_for_minutes(rule: &AlertRule) -> u32 {
     .clamp(1, 7 * 24 * 60) as u32
 }
 
+/// `slot_lag_above` (`conditionValue` `{gb, forMinutes}`): bytes and hold minutes. Defaults
+/// 5 GB, 0 min (the rollout guideline's alert level; the slot is read once a minute anyway).
+pub fn slot_lag_threshold(rule: &AlertRule) -> (i64, u32) {
+    let v = rule.condition_value.as_ref();
+    let gb = v
+        .and_then(|v| v.get("gb"))
+        .and_then(|g| g.as_f64())
+        .filter(|g| g.is_finite() && *g > 0.0)
+        .unwrap_or(5.0);
+    let bytes = (gb * 1024.0 * 1024.0 * 1024.0).round() as i64;
+    (bytes.max(1), hold_minutes(rule, 0))
+}
+
+/// `forMinutes` of a polled condition, clamped to a day.
+pub fn hold_minutes(rule: &AlertRule, default: u32) -> u32 {
+    rule.condition_value
+        .as_ref()
+        .and_then(|v| v.get("forMinutes"))
+        .and_then(|m| m.as_u64())
+        .unwrap_or(u64::from(default))
+        .min(24 * 60) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +208,58 @@ mod tests {
         assert_eq!(rules_for(&rules, "pipeline_failed", "prod-orders").len(), 1);
         assert!(rules_for(&rules, "pipeline_failed", "dev-orders").is_empty());
         assert_eq!(rules_for(&rules, "dlq_growth", "dlq.orders").len(), 1);
+    }
+
+    fn rule_with(condition: &str, value: serde_json::Value) -> AlertRule {
+        let mut r = rule(condition, "*");
+        r.condition_value = Some(value);
+        r
+    }
+
+    #[test]
+    fn slot_lag_threshold_reads_gb_and_hold() {
+        const GB: i64 = 1024 * 1024 * 1024;
+        assert_eq!(
+            slot_lag_threshold(&rule("slot_lag_above", "*")),
+            (5 * GB, 0)
+        );
+        assert_eq!(
+            slot_lag_threshold(&rule_with(
+                "slot_lag_above",
+                serde_json::json!({"gb": 0.5, "forMinutes": 10})
+            )),
+            (GB / 2, 10)
+        );
+        // Nonsense falls back to the default instead of alerting on every byte.
+        assert_eq!(
+            slot_lag_threshold(&rule_with("slot_lag_above", serde_json::json!({"gb": -1}))).0,
+            5 * GB
+        );
+    }
+
+    #[test]
+    fn hold_minutes_defaults_and_clamps() {
+        assert_eq!(hold_minutes(&rule("tunnel_down", "*"), 3), 3);
+        assert_eq!(
+            hold_minutes(
+                &rule_with("tunnel_down", serde_json::json!({"forMinutes": 0})),
+                3
+            ),
+            0
+        );
+        assert_eq!(
+            hold_minutes(
+                &rule_with("tunnel_down", serde_json::json!({"forMinutes": 999_999})),
+                3
+            ),
+            24 * 60
+        );
+    }
+
+    #[test]
+    fn new_polled_conditions_are_accepted() {
+        for c in ["slot_lag_above", "slot_wal_at_risk", "tunnel_down"] {
+            assert!(CONDITIONS.contains(&c), "{c} missing from CONDITIONS");
+        }
     }
 }

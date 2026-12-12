@@ -136,6 +136,8 @@ pub struct AppConfig {
     pub docker_socket_path: String,
     pub log_containers: HashMap<String, String>,
     pub poll_interval: Duration,
+    /// How often the slot watcher reads replication slots (`ORCH_SLOT_WATCH_SECS`, ADR 0024).
+    pub slot_watch_interval: Duration,
     /// Optional Redis URL for durable CDC audit events (`ORCH_AUDIT_REDIS_URL`).
     pub audit_redis_url: Option<String>,
     pub audit_redis_key: String,
@@ -395,6 +397,11 @@ impl AppConfig {
             .and_then(|v| v.parse::<u64>().ok())
             .unwrap_or(30_000)
             .max(1);
+        let slot_watch_secs = env::var("ORCH_SLOT_WATCH_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(60)
+            .clamp(15, 3600);
         let audit_redis_url = env::var("ORCH_AUDIT_REDIS_URL")
             .ok()
             .map(|v| v.trim().to_string())
@@ -546,6 +553,7 @@ impl AppConfig {
             docker_socket_path,
             log_containers,
             poll_interval: Duration::from_millis(poll_interval_ms),
+            slot_watch_interval: Duration::from_secs(slot_watch_secs),
             audit_redis_url,
             audit_redis_key,
             audit_redis_max_len,

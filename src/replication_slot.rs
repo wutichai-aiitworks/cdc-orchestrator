@@ -42,6 +42,31 @@ struct SlotRow {
     wal_status: Option<String>,
 }
 
+/// What the slot watcher needs from the pipeline's slot (`None` from [`read_profile_slot`]
+/// when the slot does not exist).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlotReading {
+    pub slot_name: String,
+    pub active: bool,
+    /// WAL the slot keeps on the source (current LSN − restart_lsn).
+    pub retained_bytes: Option<i64>,
+    /// `reserved` / `extended` / `unreserved` / `lost` (PG 13+; `None` before).
+    pub wal_status: Option<String>,
+}
+
+/// Reads the pipeline's own slot. `Ok(None)` = no such slot; `Err` = the source could not be
+/// reached or queried (the caller must not treat that as healthy or unhealthy).
+pub async fn read_profile_slot(profile: &CdcProfile) -> Result<Option<SlotReading>, AppError> {
+    let slot = crate::reconcile::postgres_slot_name(profile);
+    let c = client(profile).await?;
+    Ok(read(&c, &slot).await?.map(|r| SlotReading {
+        slot_name: slot,
+        active: r.active,
+        retained_bytes: r.retained_bytes,
+        wal_status: r.wal_status,
+    }))
+}
+
 async fn read(client: &tokio_postgres::Client, slot: &str) -> Result<Option<SlotRow>, AppError> {
     let row = client
         .query_opt(

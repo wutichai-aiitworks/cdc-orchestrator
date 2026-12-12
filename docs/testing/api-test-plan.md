@@ -50,6 +50,7 @@ Environment knobs (see `tests/api/helpers.ts`):
 | Topics: create, search, produce/consume, metadata, configs, guards, delete | `topics.spec.ts` | |
 | ksqlDB (read-only) | `ksqldb.spec.ts` | |
 | Capability, cluster, brokers, metrics, audit, pipeline-logs, notifications, logs | `ops.spec.ts` | |
+| `/ready` (shape, status ↔ checks, no URLs leaked) and alert conditions `slot_lag_above` / `slot_wal_at_risk` / `tunnel_down` (accepted, value kept; unknown refused) — ADR 0024 | `readiness-alerts.spec.ts` | Rules are disabled with an unroutable webhook. Slot alerts verified end to end 2026-12-12 on an isolated stack (real Postgres 16 slot: 5.2 MB > 1 MB fired once, drop → one recovery; `max_slot_wal_keep_size` → `lost` → critical). Firing logic unit-tested in `src/watcher/{breach,slot_watch,tunnel_watch}.rs`; `tunnel_down` not yet run against a live gateway |
 | Migration tools ×4 (pgcopy, pgloader, redisshake, mongocopy) | `migration-tools.spec.ts` | Read-only |
 | MCP: tool registry, dispatch, write guard, helpers, prompts | `mcp/src/*.rs` `#[cfg(test)]` | `cargo test` in `mcp/` |
 | OpenAPI ↔ router drift | `scripts/check-openapi-routes.mjs` | All 108 `/cdc` routes documented |

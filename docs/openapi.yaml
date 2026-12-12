@@ -57,6 +57,30 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponse"
+  /ready:
+    get:
+      summary: Readiness endpoint
+      description: >-
+        200 when this instance can do its job: rqlite answers (or memory-only mode), Kafka Connect
+        answers, and the watcher polled Connect successfully within 3 poll intervals (at least 90 s).
+        503 otherwise. Details are short and non-sensitive; causes are in the orchestrator log
+        (target cdc_ready). `/health` stays the liveness check (ADR 0024).
+      operationId: ready
+      tags: [System]
+      security: []
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: Not ready (a check failed)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
   /cdc/capability:
     get:
       summary: Feature capability flags for UI/MCP
@@ -3796,6 +3820,22 @@ components:
         status: { type: string, example: ok }
         enabled: { type: boolean }
         timestamp: { type: string, format: date-time }
+    ReadyResponse:
+      type: object
+      required: [service, status, checks, timestamp]
+      properties:
+        service: { type: string, example: hyper-cdc-orchestrator }
+        status: { type: string, enum: [ready, not_ready] }
+        checks:
+          type: object
+          description: persistence, kafka_connect, watcher
+          additionalProperties:
+            type: object
+            required: [status, detail]
+            properties:
+              status: { type: string, enum: [ok, fail] }
+              detail: { type: string, example: last poll 12s ago (limit 90s) }
+        timestamp: { type: string, format: date-time }
     CapabilityResponse:
       type: object
       required: [service, version, api_prefix, features, timestamp]
@@ -5058,9 +5098,9 @@ components:
           nullable: true
         conditionType:
           type: string
-          enum: [connector_failed, connector_paused, connector_recovered, connector_failed_for, connector_state_changed, dlq_growth, pipeline_failed, latency_above, redis_sync_down]
-          description: "`connector_paused_N_min` (legacy) is read as connector_paused. connector_failed_for uses conditionValue.minutes; latency_above uses conditionValue {seconds, forMinutes}. redis_sync_down: a real-time Redis sync (RedisShake profile, filter = profile name) stopped, was auto-restarted, gave up or recovered."
-        connectorFilter: { type: string, description: Glob over the connector, DLQ topic or pipeline name (by condition) }
+          enum: [connector_failed, connector_paused, connector_recovered, connector_failed_for, connector_state_changed, dlq_growth, pipeline_failed, latency_above, redis_sync_down, slot_lag_above, slot_wal_at_risk, tunnel_down]
+          description: "`connector_paused_N_min` (legacy) is read as connector_paused. connector_failed_for uses conditionValue.minutes; latency_above uses conditionValue {seconds, forMinutes}. redis_sync_down: a real-time Redis sync (RedisShake profile, filter = profile name) stopped, was auto-restarted, gave up or recovered. slot_lag_above (ADR 0024): a log-based PostgreSQL pipeline's replication slot keeps more WAL than conditionValue {gb (default 5), forMinutes (default 0)}, polled every ORCH_SLOT_WATCH_SECS (default 60), also for stopped pipelines; sends a recovery. slot_wal_at_risk: wal_status unreserved (warning) or lost (critical, needs a new initial copy). tunnel_down: an SSH or WireGuard tunnel not connected for conditionValue.forMinutes (default 3); filter = tunnel name."
+        connectorFilter: { type: string, description: Glob over the connector, DLQ topic, pipeline or tunnel name (by condition) }
         channels:
           type: array
           items: { type: string }

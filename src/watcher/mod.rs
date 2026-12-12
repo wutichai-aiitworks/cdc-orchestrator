@@ -1,11 +1,14 @@
 //! Watcher — poll Connect state, match rules, notify.
 
 mod auto_recover;
+pub(crate) mod breach;
 mod diff;
 mod dispatch;
 mod poll_audit;
 pub(crate) mod redis_supervisor;
 pub(crate) mod rules;
+pub(crate) mod slot_watch;
+pub(crate) mod tunnel_watch;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +26,16 @@ use dispatch::handle_transition;
 
 pub fn spawn_watcher(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(run_loop(state))
+}
+
+/// `slot_lag_above` / `slot_wal_at_risk` alerts (ADR 0024).
+pub fn spawn_slot_watch(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    slot_watch::spawn(state)
+}
+
+/// `tunnel_down` alerts for SSH and WireGuard tunnels (ADR 0024).
+pub fn spawn_tunnel_watch(state: Arc<AppState>) -> tokio::task::JoinHandle<()> {
+    tunnel_watch::spawn(state)
 }
 
 /// Background job: delete aged rows from trigger-capture changelog tables so
@@ -201,9 +214,13 @@ async fn run_loop(state: Arc<AppState>) {
     ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticker.tick().await;
-        if let Err(e) = tick(state.as_ref()).await {
-            tracing::warn!(target = "cdc_watcher", error = %e, "tick failed");
-            *state.watcher_errors.write().await += 1;
+        match tick(state.as_ref()).await {
+            // `/ready` reads this: a watcher that stopped succeeding means no alerts.
+            Ok(()) => *state.watcher_last_ok.write().await = Some(std::time::Instant::now()),
+            Err(e) => {
+                tracing::warn!(target = "cdc_watcher", error = %e, "tick failed");
+                *state.watcher_errors.write().await += 1;
+            }
         }
     }
 }

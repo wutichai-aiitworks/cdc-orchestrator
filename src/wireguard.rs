@@ -680,6 +680,24 @@ fn actor(headers: &HeaderMap) -> String {
         .to_string()
 }
 
+/// Live status per tunnel id from the gateway (`connected`, `last_error`, …). Used by the
+/// tunnel watcher (ADR 0024); `Err` = the gateway did not answer.
+pub async fn gateway_tunnels(state: &AppState) -> Result<HashMap<String, Value>, AppError> {
+    let live = gateway(state, Method::GET, "/v1/tunnels", None).await?;
+    Ok(live
+        .get("tunnels")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|t| {
+            t.get("id")
+                .and_then(Value::as_str)
+                .map(|id| (id.to_string(), t.clone()))
+        })
+        .collect())
+}
+
 pub async fn list_tunnels(State(state): State<AppState>) -> Result<Json<Value>, AppError> {
     let stored = state.wireguard_tunnels.list().await?;
     let live = gateway(&state, Method::GET, "/v1/tunnels", None).await.ok();

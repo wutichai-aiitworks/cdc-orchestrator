@@ -6,7 +6,10 @@ import {
   CONDITIONS,
   FILTER_PLACEHOLDER,
   channelMeta,
+  conditionInputs,
   conditionMeta,
+  conditionValuePayload,
+  describeConditionValue,
   type NotificationChannel,
   type NotificationDelivery,
 } from "~/utils/notificationChannels"
@@ -119,16 +122,21 @@ const blankRule = (): AlertRule => ({
   enabled: true,
 })
 const form = reactive<AlertRule>(blankRule())
-const minutes = ref(10)
-const thresholdSecs = ref(60)
-const forMinutes = ref(5)
+const inputs = reactive(conditionInputs("connector_failed"))
 const formCondition = computed(() => conditionMeta(form.conditionType))
+const FILTER_LABEL = { connector: "Connector filter", topic: "DLQ topic filter", pipeline: "Pipeline filter", tunnel: "Tunnel filter" } as const
+// Choosing another condition starts from its defaults (e.g. 3 min for tunnels, 5 for latency).
+const pickCondition = (value: string) => {
+  if (value === form.conditionType) return
+  form.conditionType = value
+  Object.assign(inputs, conditionInputs(value))
+}
 const ruleExists = computed(() => rules.value.some((r) => r.id === form.id))
 
 const newRule = () => {
   if (!available.value) return
   Object.assign(form, blankRule(), { id: crypto.randomUUID() })
-  minutes.value = 10
+  Object.assign(inputs, conditionInputs(form.conditionType))
   showRuleForm.value = true
 }
 
@@ -138,9 +146,7 @@ const editRule = (rule: AlertRule) => {
     channelIds: rule.channelIds ?? [],
     cooldownMinutes: rule.cooldownMinutes ?? 0,
   })
-  minutes.value = Number(rule.conditionValue?.minutes ?? 10)
-  thresholdSecs.value = Number(rule.conditionValue?.seconds ?? 60)
-  forMinutes.value = Number(rule.conditionValue?.forMinutes ?? 5)
+  Object.assign(inputs, conditionInputs(form.conditionType, rule.conditionValue))
   showRuleForm.value = true
 }
 
@@ -161,11 +167,7 @@ const saveRule = async () => {
   try {
     const body: AlertRule = {
       ...form,
-      conditionValue: formCondition.value.needsMinutes
-        ? { minutes: Math.max(1, Number(minutes.value) || 10) }
-        : formCondition.value.needsThreshold
-          ? { seconds: Math.max(1, Number(thresholdSecs.value) || 60), forMinutes: Math.max(0, Number(forMinutes.value) || 0) }
-          : null,
+      conditionValue: conditionValuePayload(form.conditionType, inputs),
       cooldownMinutes: Math.max(0, Number(form.cooldownMinutes) || 0),
     }
     if (ruleExists.value) await updateAlertRule(body)
@@ -347,8 +349,7 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
             <td class="font-medium">{{ rule.name }}</td>
             <td>
               {{ conditionMeta(rule.conditionType).label }}
-              <span v-if="conditionMeta(rule.conditionType).needsMinutes" class="text-muted-foreground">{{ rule.conditionValue?.minutes ?? 10 }} min</span>
-              <span v-if="conditionMeta(rule.conditionType).needsThreshold" class="text-muted-foreground">{{ rule.conditionValue?.seconds ?? 60 }} s for {{ rule.conditionValue?.forMinutes ?? 5 }} min</span>
+              <span v-if="describeConditionValue(rule.conditionType, rule.conditionValue)" class="text-muted-foreground">{{ describeConditionValue(rule.conditionType, rule.conditionValue) }}</span>
             </td>
             <td class="font-mono text-xs">{{ rule.connectorFilter }}</td>
             <td>
@@ -491,31 +492,33 @@ const failedRecently = computed(() => deliveries.value.filter((d) => d.outcome !
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
             <label class="block">
               <span class="auth-label">Condition</span>
-              <AppSelect v-model="form.conditionType" aria-label="Alert condition">
+              <AppSelect :model-value="form.conditionType" aria-label="Alert condition" @update:model-value="pickCondition">
                 <option v-for="c in CONDITIONS" :key="c.value" :value="c.value">{{ c.label }}</option>
               </AppSelect>
             </label>
             <label class="block">
-              <span class="auth-label">{{ formCondition.subject === "topic" ? "DLQ topic filter" : formCondition.subject === "pipeline" ? "Pipeline filter" : "Connector filter" }}</span>
+              <span class="auth-label">{{ FILTER_LABEL[formCondition.subject] }}</span>
               <AppInput v-model="form.connectorFilter" input-class="font-mono" :placeholder="FILTER_PLACEHOLDER[formCondition.subject]" />
             </label>
           </div>
           <p class="-mt-2 text-xs text-muted-foreground">{{ formCondition.hint }}</p>
           <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-            <label v-if="formCondition.needsMinutes" class="block">
+            <label v-if="formCondition.params === 'minutes'" class="block">
               <span class="auth-label">Still failed after (minutes)</span>
-              <input v-model.number="minutes" type="number" min="1" class="auth-input" />
+              <input v-model.number="inputs.minutes" type="number" min="1" class="auth-input" />
             </label>
-            <template v-if="formCondition.needsThreshold">
-              <label class="block">
-                <span class="auth-label">Above (seconds)</span>
-                <input v-model.number="thresholdSecs" type="number" min="1" class="auth-input" />
-              </label>
-              <label class="block">
-                <span class="auth-label">For at least (minutes)</span>
-                <input v-model.number="forMinutes" type="number" min="0" class="auth-input" />
-              </label>
-            </template>
+            <label v-if="formCondition.params === 'latency'" class="block">
+              <span class="auth-label">Above (seconds)</span>
+              <input v-model.number="inputs.seconds" type="number" min="1" class="auth-input" />
+            </label>
+            <label v-if="formCondition.params === 'slot_size'" class="block">
+              <span class="auth-label">WAL kept above (GB)</span>
+              <input v-model.number="inputs.gb" type="number" min="0.1" step="0.1" class="auth-input" />
+            </label>
+            <label v-if="formCondition.params === 'latency' || formCondition.params === 'slot_size' || formCondition.params === 'hold'" class="block">
+              <span class="auth-label">{{ formCondition.params === "hold" ? "Down for at least (minutes)" : "For at least (minutes)" }}</span>
+              <input v-model.number="inputs.forMinutes" type="number" min="0" class="auth-input" />
+            </label>
             <label class="block">
               <span class="auth-label">Cooldown (minutes, 0 = none)</span>
               <input v-model.number="form.cooldownMinutes" type="number" min="0" class="auth-input" />

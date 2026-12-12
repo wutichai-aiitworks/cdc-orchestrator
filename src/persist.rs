@@ -441,6 +441,11 @@ impl RqliteClient {
         }
     }
 
+    /// Cheapest round trip that proves rqlite answers queries (`/ready`).
+    pub async fn ping(&self) -> Result<(), PersistError> {
+        self.query(json!([["SELECT 1"]])).await.map(|_| ())
+    }
+
     pub async fn list_json<T: DeserializeOwned>(&self, kind: &str) -> Result<Vec<T>, PersistError> {
         let rows = self
             .query(json!([[

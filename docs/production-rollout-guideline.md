@@ -37,6 +37,8 @@ Cloudflare), ADR 0014 (start position), ADR 0019 (readiness check).
 - [ ] Source disk headroom ≥ (peak WAL rate × planned load time × 2)
 - [ ] Redis: PSYNC allowed on the source, and memory headroom checked (§2.2)
 - [ ] Redis: auto-restart = Night window on the real-time profile, `ORCH_TIME_ZONE_OFFSET` set, a `redis_sync_down` alert rule with a channel
+- [ ] Postgres: alert rules `slot_lag_above` (e.g. 5 GB, or lower than half the source's free disk) and `slot_wal_at_risk` with the on-call channel; `tunnel_down` too if the source is behind an SSH or WireGuard tunnel (ADR 0024)
+- [ ] Monitoring polls the orchestrator's `GET /ready` (200 = rqlite, Kafka Connect and the alert watcher all work)
 - [ ] An on-call person and the abort criteria (§5) agreed for the night window
 
 ---
@@ -197,6 +199,17 @@ FROM pg_stat_activity WHERE xact_start IS NOT NULL ORDER BY xact_start LIMIT 5;
 | Slot `wal_status` | `unreserved` / `lost`: CDC must restart from a new copy |
 | Pipeline status | `failed` that auto-recover does not clear in 10 min: investigate |
 
+**Alerts that watch these for you** (Alerts → Rules, ADR 0024). Create them before night 1:
+
+| Rule condition | Suggested setting | Fires when |
+|---|---|---|
+| Replication slot WAL above … (`slot_lag_above`) | 5 GB, for 0 min, filter = the pipeline | The slot keeps more WAL than that, also while the pipeline is stopped or failed. Read every `ORCH_SLOT_WATCH_SECS` (60 s). |
+| Replication slot at risk or lost (`slot_wal_at_risk`) | filter = the pipeline | `wal_status` `unreserved` (warning) or `lost` (critical: new initial copy needed) |
+| Tunnel down for … (`tunnel_down`) | 3 min, filter = the tunnel | The SSH / WireGuard tunnel to the source stays disconnected |
+
+Free disk on the source is not visible over SQL: keep the customer's own disk alert, or watch it
+with the query above during the night window.
+
 **Redis source:**
 
 | Check | Command | Act when |
@@ -237,4 +250,4 @@ Nothing in this plan writes to the source except the publication, the slot, and 
 - **Delete** drops the slot automatically (B-02).
 - **Stop** deliberately *keeps* it, so the pipeline can resume without losing changes, and WAL
   builds up meanwhile. Don't leave a production pipeline stopped for long: delete it, or watch
-  `pg.slot_lag` with `cdc_source_health`.
+  `pg.slot_lag` with `cdc_source_health`; a `slot_lag_above` rule alerts on it (ADR 0024).
